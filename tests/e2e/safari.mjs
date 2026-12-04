@@ -37,6 +37,23 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
       });
     }, `${label}: idle-state timeout`);
 
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+    });
+    const idlePanelState = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      return {
+        panelHidden: sr.querySelector(".panel")?.hidden,
+        emptyText: sr.querySelector(".empty-card")?.textContent || "",
+        docDisplay: sr.querySelector(".doc-card")?.style?.display || "",
+      };
+    });
+    assert.equal(idlePanelState.panelHidden, false, `${label}: idle panel failed to open`);
+    assert.ok(idlePanelState.emptyText.includes("No PDF active right now"), `${label}: missing empty-card message`);
+    assert.equal(idlePanelState.docDisplay, "none", `${label}: doc-card should stay hidden when idle`);
+    await page.keyboard.press("Escape");
+
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c1/student", { waitUntil: "domcontentloaded" });
     await waitUntil(async () => {
       return await page.evaluate(() => {
@@ -61,6 +78,8 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
       return sr.querySelector(".doc-filename").textContent.trim();
     });
     assert.ok(filenameText.endsWith(".pdf"), `${label}: expected .pdf filename, got ${filenameText}`);
+    assert.ok(filenameText.includes("Unit 1 Notes"), `${label}: expected Unit 1 Notes in filename, got ${filenameText}`);
+    assert.ok(!filenameText.includes("8f7b3a12"), `${label}: UUID prefix leaked into filename: ${filenameText}`);
 
     await page.keyboard.press("Escape");
     await waitUntil(async () => {
@@ -75,11 +94,15 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
       sr.querySelector(".toggle-btn").click();
       sr.querySelector(".pill-sponsor").click();
     });
-    const sponsorOpen = await page.evaluate(() => {
+    const sponsorInfo = await page.evaluate(() => {
       const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
-      return sr.querySelector(".sponsor-tray").classList.contains("open");
+      return {
+        open: sr.querySelector(".sponsor-tray").classList.contains("open"),
+        upi: sr.querySelector(".upi-chip").textContent.trim(),
+      };
     });
-    assert.equal(sponsorOpen, true, `${label}: sponsor tray toggle failed`);
+    assert.equal(sponsorInfo.open, true, `${label}: sponsor tray toggle failed`);
+    assert.equal(sponsorInfo.upi, "ayushmeel@ptyes", `${label}: unexpected UPI chip text`);
 
     const openedUrl = await triggerAndCaptureTabUrl(
       context,
@@ -107,6 +130,22 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
         return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
       });
     }, `${label}: PerformanceObserver active-state timeout`);
+    const perfFilename = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return sr.querySelector(".doc-filename").textContent.trim();
+    });
+    assert.ok(perfFilename.includes("Lab Manual") && perfFilename.endsWith(".pdf"), `${label}: expected Lab Manual.pdf, got ${perfFilename}`);
+    const perfOpenedUrl = await triggerAndCaptureTabUrl(
+      context,
+      () =>
+        page.evaluate(() => {
+          const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+          sr.querySelector(".btn-secondary").click();
+        }),
+      "Signature=xyz"
+    );
+    assert.ok(perfOpenedUrl.includes("Signature=xyz"), `${label}: perf Open in Tab lost URL`);
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "domcontentloaded" });
     await waitUntil(async () => {
@@ -115,6 +154,22 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
         return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
       });
     }, `${label}: embed active-state timeout`);
+    const embedFilename = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return sr.querySelector(".doc-filename").textContent.trim();
+    });
+    assert.ok(embedFilename.includes("Syllabus Embed") && embedFilename.endsWith(".pdf"), `${label}: expected Syllabus Embed.pdf, got ${embedFilename}`);
+    const embedOpenedUrl = await triggerAndCaptureTabUrl(
+      context,
+      () =>
+        page.evaluate(() => {
+          const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+          sr.querySelector(".btn-secondary").click();
+        }),
+      "Signature=emb1"
+    );
+    assert.ok(embedOpenedUrl.includes("Signature=emb1"), `${label}: embed Open in Tab lost URL`);
 
     assert.equal(pageErrors.length, 0, `${label}: unexpected WebKit page errors: ${pageErrors.join("; ")}`);
   } finally {

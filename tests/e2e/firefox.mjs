@@ -81,6 +81,26 @@ async function installFirefoxAddon(port, addonPath) {
   });
 }
 
+async function openTabViaPanel(context, page, expectedSubstring) {
+  const url = await waitUntil(async () => {
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+    try {
+      return await triggerAndCaptureTabUrl(
+        context,
+        () => page.keyboard.press("Enter"),
+        expectedSubstring,
+        1500
+      );
+    } catch {
+      await page.keyboard.press("Escape").catch(() => {});
+      return "";
+    }
+  }, `Firefox panel did not open expected URL (${expectedSubstring})`, 10000);
+  assert.ok(url.includes(expectedSubstring), `Firefox Open in Tab lost expected URL part: ${url}`);
+  return url;
+}
+
 async function main() {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "parul-firefox-e2e-"));
   const profileDir = path.join(tempRoot, "profile");
@@ -129,24 +149,10 @@ async function main() {
     assert.equal(await page.evaluate(() => document.getElementById("parul-pdf-helper-root")?.shadowRoot), null);
     await page.locator("#viewer-area iframe").waitFor({ state: "attached", timeout: 5000 });
 
-    const openedUrl = await waitUntil(async () => {
-      await page.mouse.click(1280 - 42, 720 - 42);
-      for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
-      try {
-        return await triggerAndCaptureTabUrl(
-          context,
-          () => page.keyboard.press("Enter"),
-          "Signature=abc%2Bdef%3D",
-          1500
-        );
-      } catch {
-        await page.keyboard.press("Escape").catch(() => {});
-        return "";
-      }
-    }, "Firefox Open in Tab did not open signed URL", 10000);
-    assert.ok(openedUrl.includes("Signature=abc%2Bdef%3D"), `Firefox Open in Tab lost signed URL: ${openedUrl}`);
+    await openTabViaPanel(context, page, "Signature=abc%2Bdef%3D");
 
     await page.bringToFront();
+    const pagesBeforeDownload = context.pages().length;
     await page.keyboard.press("Escape");
     await page.mouse.click(1280 - 42, 720 - 42);
     for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
@@ -157,15 +163,21 @@ async function main() {
       return files.find(f => f.endsWith(".pdf") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
     }, "Firefox extension download did not write PDF to disk", 8000);
 
+    assert.equal(context.pages().length, pagesBeforeDownload, "Firefox Download must not open an extra tab");
     assert.ok(savedPdf.includes("Parul eLearning PDFs"), `Expected Parul eLearning PDFs subfolder in Firefox download path: ${savedPdf}`);
+    assert.ok(path.basename(savedPdf).includes("Unit 1 Notes"), `Expected cleaned disk basename in Firefox, got: ${savedPdf}`);
+    assert.ok(!path.basename(savedPdf).includes("8f7b3a12"), `UUID prefix leaked into Firefox disk filename: ${savedPdf}`);
     assert.ok(fs.readFileSync(savedPdf).equals(SAMPLE_PDF), "Firefox downloaded PDF bytes mismatch");
 
     await page.evaluate(() => window.leaveViewer());
-    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c2/perf", { waitUntil: "domcontentloaded" });
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c2/perf", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await openTabViaPanel(context, page, "Signature=xyz");
 
-    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "domcontentloaded" });
+    await page.bringToFront();
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await openTabViaPanel(context, page, "Signature=emb1");
 
     assert.equal(pageErrors.length, 0, `Unexpected Firefox page errors: ${pageErrors.join("; ")}`);
     console.log("Firefox extension E2E tests passed.");

@@ -62,6 +62,12 @@ async function main() {
 
     const idleClasses = await getToggleClass(cdp);
     assert.ok(idleClasses.includes("idle-state"), `Expected idle-state on /classrooms, got: ${idleClasses}`);
+    await clickShadowNode(cdp, n => hasClass(n, "idle-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Idle panel open timeout");
+    const emptyText = await getShadowNodeText(cdp, n => hasClass(n, "empty-card"));
+    assert.ok(emptyText.includes("No PDF active right now"), `Expected empty-card guidance, got: ${emptyText}`);
+    await page.keyboard.press("Escape");
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === true, "Idle Escape close timeout");
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c1/student", { waitUntil: "domcontentloaded" });
     await waitForToggleClass(cdp, "active-state");
@@ -71,6 +77,8 @@ async function main() {
 
     const filenameText = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
     assert.ok(filenameText.endsWith(".pdf"), `Expected PDF filename, got: ${filenameText}`);
+    assert.ok(filenameText.includes("Unit 1 Notes"), `Expected title inside cleaned filename, got: ${filenameText}`);
+    assert.ok(!filenameText.includes("8f7b3a12"), `UUID prefix was not stripped: ${filenameText}`);
 
     await page.keyboard.press("Escape");
     await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === true, "Escape close timeout");
@@ -88,6 +96,7 @@ async function main() {
     await clickShadowNode(cdp, n => hasClass(n, "tray-btn-copy"));
     await waitUntil(async () => (await page.evaluate(() => navigator.clipboard.readText())) === "ayushmeel@ptyes", "UPI clipboard copy timeout");
 
+    const pagesBeforeDownload = context.pages().length;
     await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
 
     const statusText = await waitUntil(async () => {
@@ -95,6 +104,7 @@ async function main() {
       return s.includes("Downloaded") ? s : false;
     }, "Expected Downloaded status", 8000);
     assert.ok(statusText.includes("Downloaded"));
+    assert.equal(context.pages().length, pagesBeforeDownload, "Download button must not open an extra browser tab");
 
     const sw =
       context.serviceWorkers().find(w => w.url().endsWith("/service-worker.js")) ||
@@ -113,6 +123,8 @@ async function main() {
       `Downloaded file landed outside isolated downloadsDir: ${dlItem.filename}`
     );
     assert.ok(dlItem.filename.includes("Parul eLearning PDFs"), `Expected Parul eLearning PDFs subfolder in: ${dlItem.filename}`);
+    assert.ok(path.basename(dlItem.filename).includes("Unit 1 Notes"), `Expected cleaned disk basename, got: ${dlItem.filename}`);
+    assert.ok(!path.basename(dlItem.filename).includes("8f7b3a12"), `UUID prefix leaked into disk filename: ${dlItem.filename}`);
     assert.ok(fs.readFileSync(dlItem.filename).equals(SAMPLE_PDF), "Downloaded PDF contents mismatch");
 
     const [newPage] = await Promise.all([
@@ -130,10 +142,20 @@ async function main() {
     await clickShadowNode(cdp, n => hasClass(n, "active-state"));
     await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Perf panel open timeout");
     const perfFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
-    assert.ok(perfFilename.endsWith(".pdf"), `Expected PDF filename via PerformanceObserver, got: ${perfFilename}`);
+    assert.ok(perfFilename.includes("Lab Manual") && perfFilename.endsWith(".pdf"), `Expected cleaned perf PDF filename, got: ${perfFilename}`);
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "domcontentloaded" });
     await waitForToggleClass(cdp, "active-state");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Embed panel open timeout");
+    const embedFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.ok(embedFilename.includes("Syllabus Embed") && embedFilename.endsWith(".pdf"), `Expected cleaned embed PDF filename, got: ${embedFilename}`);
+    const [embedTab] = await Promise.all([
+      context.waitForEvent("page", { timeout: 5000 }),
+      clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-secondary")),
+    ]);
+    assert.ok(embedTab.url().includes("Signature=emb1"), `Expected embed URL in new tab, got: ${embedTab.url()}`);
+    await embedTab.close();
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("Chrome extension E2E tests passed.");
