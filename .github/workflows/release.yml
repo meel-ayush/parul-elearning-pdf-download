@@ -1,0 +1,330 @@
+name: Release
+
+on:
+  schedule:
+    - cron: "25 18 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "VERSION"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Release action"
+        type: choice
+        default: next-patch
+        options:
+          - next-patch
+          - minor
+          - major
+          - custom
+          - nightly
+      custom_version:
+        description: "Exact X.Y.Z version when mode is custom"
+        type: string
+        default: ""
+      force:
+        description: "Force nightly rebuild even without code changes"
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      should_build: ${{ steps.calc.outputs.should_build }}
+      mode: ${{ steps.calc.outputs.mode }}
+      version: ${{ steps.calc.outputs.version }}
+      tag: ${{ steps.calc.outputs.tag }}
+      base_ref: ${{ steps.calc.outputs.base_ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            VERSION
+            extensions
+            scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: calc
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode || 'nightly' }}
+          CUSTOM_VERSION: ${{ inputs.custom_version || '' }}
+          FORCE_BUILD: ${{ inputs.force || 'false' }}
+        run: |
+          git fetch --tags --force origin
+          FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
+          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+
+          if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MODE" != "nightly" ]; }; then
+            if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
+              exit 1
+            fi
+            RESOLVE_MODE="$INPUT_MODE"
+            if [ "$EVENT_NAME" = "push" ]; then
+              RESOLVE_MODE="file"
+            fi
+            RESOLVED=$(node scripts/release.mjs resolve-stable "$RELEASES_JSON" "$RESOLVE_MODE" "$CUSTOM_VERSION" "$FILE_VERSION")
+            TARGET_VER=$(node -e "console.log(JSON.parse(process.argv[1]).targetVersion)" "$RESOLVED")
+            TARGET_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).targetTag)" "$RESOLVED")
+            BASE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).baseTag)" "$RESOLVED")
+
+            echo "mode=stable" >> "$GITHUB_OUTPUT"
+            echo "version=$TARGET_VER" >> "$GITHUB_OUTPUT"
+            echo "tag=$TARGET_TAG" >> "$GITHUB_OUTPUT"
+            echo "base_ref=$BASE_TAG" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "### Release Plan: Stable \`$TARGET_TAG\` (version \`$TARGET_VER\`)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          PRE_INFO=$(node scripts/release.mjs next-pre "$RELEASES_JSON" "$FILE_VERSION")
+          NEXT_VER=$(node -e "console.log(JSON.parse(process.argv[1]).nextVersion)" "$PRE_INFO")
+          PRE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).preTag)" "$PRE_INFO")
+          BASE_STABLE=$(node -e "console.log(JSON.parse(process.argv[1]).baseStableTag)" "$PRE_INFO")
+
+          CURRENT_PRE_TAG=$(node -e "const r = JSON.parse(process.argv[1]).find(x => !x.isDraft && x.isPrerelease); console.log(r ? r.tagName : '');" "$RELEASES_JSON")
+          CURRENT_PRE_SHA=""
+          if [ -n "$CURRENT_PRE_TAG" ]; then
+            CURRENT_PRE_SHA=$(git rev-parse -q --verify "refs/tags/${CURRENT_PRE_TAG}^{commit}" 2>/dev/null || echo "")
+          fi
+          HEAD_SHA=$(git rev-parse HEAD)
+          DIFF_BASE="${CURRENT_PRE_SHA:-${BASE_STABLE}}"
+
+          HAS_CHANGES="false"
+          if [ -n "$CURRENT_PRE_SHA" ] && [ "$HEAD_SHA" = "$CURRENT_PRE_SHA" ]; then
+            HAS_CHANGES="false"
+          elif [ -n "$DIFF_BASE" ] && git rev-parse -q --verify "${DIFF_BASE}^{commit}" >/dev/null 2>&1; then
+            if ! git diff --quiet "$DIFF_BASE" HEAD -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .github/actions/; then
+              HAS_CHANGES="true"
+            fi
+          else
+            HAS_CHANGES="true"
+          fi
+
+          if [ "$HAS_CHANGES" = "true" ] || [ "$FORCE_BUILD" = "true" ]; then
+            echo "mode=nightly" >> "$GITHUB_OUTPUT"
+            echo "version=$NEXT_VER" >> "$GITHUB_OUTPUT"
+            echo "tag=$PRE_TAG" >> "$GITHUB_OUTPUT"
+            echo "base_ref=$BASE_STABLE" >> "$GITHUB_OUTPUT"
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "### Release Plan: Pre-release \`$PRE_TAG\` (manifest \`$NEXT_VER\`)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "base_ref=" >> "$GITHUB_OUTPUT"
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "### Release Plan: Skipped (no changes since \`${DIFF_BASE}\`)" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  verify:
+    needs: plan
+    if: needs.plan.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - env:
+          REL_VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          node scripts/version.mjs "$REL_VERSION"
+          npm run lint
+          npm run test:unit
+          node scripts/build-zips.mjs --version="$REL_VERSION"
+          node scripts/verify-zips.mjs --version="$REL_VERSION"
+      - uses: ./.github/actions/setup-playwright
+        with:
+          browsers: all
+      - run: npm run test:e2e
+      - run: npm run test:website
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-zips
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 1
+
+  publish-nightly:
+    needs: [plan, verify]
+    if: success() && needs.plan.outputs.should_build == 'true' && needs.plan.outputs.mode == 'nightly'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            VERSION
+            scripts
+            extensions
+            package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-zips
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          BASE_REF: ${{ needs.plan.outputs.base_ref }}
+        run: |
+          node scripts/verify-zips.mjs --version="$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          BUILD_DATE=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M IST')
+          if [ -n "$BASE_REF" ] && git rev-parse -q --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
+            CHANGELOG=$(git log --no-merges --oneline "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .github/actions/ | head -n 30 || true)
+          else
+            CHANGELOG=""
+          fi
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="Pre-release build from ${GITHUB_SHA::7}."
+          fi
+          {
+            echo "Automated pre-release \`v${VERSION}\` (${BUILD_DATE}) from \`${GITHUB_SHA::7}\`."
+            echo ""
+            echo "### Changes since ${BASE_REF:-initial}"
+            echo '```text'
+            echo "$CHANGELOG"
+            echo '```'
+            echo ""
+            echo "### SHA-256 Checksums"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > dist/RELEASE_NOTES.md
+
+          git tag -f "$TAG" "$GITHUB_SHA"
+          git push -f origin "refs/tags/$TAG"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" \
+              --target "$GITHUB_SHA" \
+              --title "Pre-release v${VERSION} (${BUILD_DATE})" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --prerelease
+          else
+            gh release create "$TAG" \
+              dist/*.zip \
+              dist/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" \
+              --title "Pre-release v${VERSION} (${BUILD_DATE})" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --prerelease
+          fi
+
+          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "nightly" "$TAG")
+          for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
+            gh release delete "$old_tag" --yes --cleanup-tag || true
+          done
+
+          {
+            echo "### Published Pre-release \`$TAG\`"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-stable:
+    needs: [plan, verify]
+    if: success() && needs.plan.outputs.should_build == 'true' && needs.plan.outputs.mode == 'stable'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    environment:
+      name: production
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-zips
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            echo "Blocked: only $GITHUB_REPOSITORY_OWNER can publish stable releases (actor: $GITHUB_ACTOR)."
+            exit 1
+          fi
+
+          node scripts/verify-zips.mjs --version="$VERSION"
+          node scripts/version.mjs "$VERSION"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          RELEASE_TARGET="$GITHUB_SHA"
+          if ! git diff --quiet; then
+            git add VERSION package.json package-lock.json extensions/*/manifest.json
+            git commit -m "chore(release): prepare $TAG [skip ci]"
+            if git push origin HEAD:main; then
+              RELEASE_TARGET=$(git rev-parse HEAD)
+            else
+              echo "Note: branch protection blocked direct version commit to main; tagging release directly."
+              git reset --hard "$GITHUB_SHA"
+            fi
+          fi
+
+          gh release create "$TAG" \
+            dist/*.zip \
+            dist/SHA256SUMS.txt \
+            --target "$RELEASE_TARGET" \
+            --title "Parul eLearning PDF Download $TAG" \
+            --generate-notes \
+            --latest
+
+          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "stable" "$TAG")
+          for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
+            gh release delete "$old_tag" --yes --cleanup-tag || true
+          done
+
+          {
+            echo "### Published Stable Release \`$TAG\`"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

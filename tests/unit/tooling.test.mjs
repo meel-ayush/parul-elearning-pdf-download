@@ -1,0 +1,472 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
+import { classifyChangedFiles } from "../../scripts/changes.mjs";
+import { validateExtensionTarget, validateReleaseMetadataParity } from "../../scripts/lint.mjs";
+import {
+  bumpSemVer,
+  compareSemVer,
+  computeNextPreReleaseVersion,
+  computeRetentionCleanup,
+  resolveStableReleaseTarget,
+} from "../../scripts/release.mjs";
+import { assertValidSemVer, stampManifestJson, syncAllVersions } from "../../scripts/version.mjs";
+import {
+  collectExtensionEntries,
+  createDeterministicZip,
+  parsePackagerArgs,
+  readAndVerifyZip,
+} from "../../scripts/zip.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+test("zip builder produces deterministic archives and rejects corruption or traversal", () => {
+  const entries = [
+    { name: "b\\empty.txt", data: Buffer.alloc(0) },
+    { name: "a/hello.txt", data: Buffer.from("hello world", "utf8") },
+    { name: "c/large.txt", data: Buffer.from("Parul eLearning PDF ".repeat(200), "utf8") },
+  ];
+
+  const zip1 = createDeterministicZip(entries);
+  const zip2 = createDeterministicZip([...entries].reverse());
+  assert.ok(zip1.equals(zip2));
+
+  const parsed = readAndVerifyZip(zip1);
+  assert.equal(parsed.size, 3);
+  assert.ok(parsed.has("b/empty.txt"));
+  for (const e of entries) {
+    assert.ok(parsed.get(e.name.replace(/\\/g, "/")).equals(e.data));
+  }
+
+  const corrupted = Buffer.from(zip1);
+  corrupted[45] ^= 0xff;
+  assert.throws(() => readAndVerifyZip(corrupted));
+  assert.throws(() => readAndVerifyZip(Buffer.concat([zip1, Buffer.from([0x00])])));
+  assert.throws(() => createDeterministicZip([{ name: "../escape.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "/abs.txt", data: Buffer.from("x") }]));
+  assert.throws(() =>
+    createDeterministicZip([
+      { name: "dup.txt", data: Buffer.from("1") },
+      { name: "dup.txt", data: Buffer.from("2") },
+    ])
+  );
+  assert.throws(() => readAndVerifyZip(Buffer.from("not a zip")));
+
+  assert.deepEqual(parsePackagerArgs([]), { targets: ALL_TARGETS, versionOverride: null });
+  assert.deepEqual(parsePackagerArgs(["--targets=firefox,chrome,chrome"]), {
+    targets: ["firefox", "chrome"],
+    versionOverride: null,
+  });
+  assert.deepEqual(parsePackagerArgs(["--targets=safari", "--version=1.0.1"]), {
+    targets: ["safari"],
+    versionOverride: "1.0.1",
+  });
+  assert.throws(() => parsePackagerArgs(["--targets=chrome,edge"]));
+  assert.throws(() => parsePackagerArgs(["--targets="]));
+  assert.throws(() => parsePackagerArgs(["--version=1.0.0-beta"]));
+  assert.throws(() => parsePackagerArgs(["--unknown"]));
+
+  const stamped = collectExtensionEntries(path.join(ROOT, "extensions/chrome"), "2.0.0");
+  const stampedManifest = JSON.parse(stamped.find(e => e.name === "manifest.json").data.toString("utf8"));
+  assert.equal(stampedManifest.version, "2.0.0");
+});
+
+test("release versioning enforces next-patch pre-release, monotonic stable tags, and 3-release retention", () => {
+  assert.equal(compareSemVer("v1.10.0", "v1.9.0"), 1);
+  assert.equal(compareSemVer("2.0.0", "1.9.9"), 1);
+  assert.equal(bumpSemVer("1.0.0", "patch"), "1.0.1");
+  assert.equal(bumpSemVer("1.0.0", "minor"), "1.1.0");
+  assert.equal(bumpSemVer("1.0.0", "major"), "2.0.0");
+
+  const running = [
+    { tagName: "v1.0.0", isPrerelease: false, isDraft: false },
+    { tagName: "v0.9.0", isPrerelease: false, isDraft: false },
+    { tagName: "v1.0.1-pre", isPrerelease: true, isDraft: false },
+  ];
+
+  assert.deepEqual(computeNextPreReleaseVersion(running, "1.0.0"), {
+    baseStableTag: "v1.0.0",
+    nextVersion: "1.0.1",
+    preTag: "v1.0.1-pre",
+  });
+  assert.deepEqual(
+    computeNextPreReleaseVersion([{ tagName: "v9.9.9", isPrerelease: false, isDraft: true }], "1.0.0"),
+    {
+      baseStableTag: "",
+      nextVersion: "1.0.1",
+      preTag: "v1.0.1-pre",
+    }
+  );
+
+  assert.deepEqual(resolveStableReleaseTarget(running, "custom", "2.0.0", "1.0.0"), {
+    targetVersion: "2.0.0",
+    targetTag: "v2.0.0",
+    baseTag: "v1.0.0",
+  });
+  assert.deepEqual(resolveStableReleaseTarget(running, "next-patch", "", "1.0.0"), {
+    targetVersion: "1.0.1",
+    targetTag: "v1.0.1",
+    baseTag: "v1.0.0",
+  });
+  assert.deepEqual(resolveStableReleaseTarget(running, "minor", "", "1.0.0"), {
+    targetVersion: "1.1.0",
+    targetTag: "v1.1.0",
+    baseTag: "v1.0.0",
+  });
+  assert.deepEqual(resolveStableReleaseTarget(running, "major", "", "1.0.0"), {
+    targetVersion: "2.0.0",
+    targetTag: "v2.0.0",
+    baseTag: "v1.0.0",
+  });
+  assert.deepEqual(resolveStableReleaseTarget(running, "file", "", "1.2.3"), {
+    targetVersion: "1.2.3",
+    targetTag: "v1.2.3",
+    baseTag: "v1.0.0",
+  });
+  assert.throws(() => resolveStableReleaseTarget(running, "custom", "1.0.0", "1.0.0"));
+  assert.throws(() => resolveStableReleaseTarget(running, "custom", "0.9.9", "1.0.0"));
+  assert.throws(() => resolveStableReleaseTarget(running, "custom", "2.0-invalid", "1.0.0"));
+
+  assert.deepEqual(
+    computeRetentionCleanup(
+      [
+        ...running,
+        { tagName: "v0.8.0", isPrerelease: false, isDraft: false },
+        { tagName: "v1.0.0-pre", isPrerelease: true, isDraft: false },
+        { tagName: "v9.9.9", isPrerelease: false, isDraft: true },
+      ],
+      "nightly",
+      "v1.0.1-pre"
+    ),
+    {
+      deleteStable: ["v0.8.0"],
+      deletePre: ["v1.0.0-pre"],
+      keptStable: ["v1.0.0", "v0.9.0"],
+      keptPre: ["v1.0.1-pre"],
+    }
+  );
+
+  assert.deepEqual(
+    computeRetentionCleanup(running, "stable", "v2.0.0"),
+    {
+      deleteStable: ["v0.9.0"],
+      deletePre: ["v1.0.1-pre"],
+      keptStable: ["v2.0.0", "v1.0.0"],
+      keptPre: [],
+    }
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-ver-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    for (const t of ALL_TARGETS) {
+      fs.mkdirSync(path.join(tmp, "extensions", t), { recursive: true });
+      fs.writeFileSync(path.join(tmp, "extensions", t, "manifest.json"), JSON.stringify({ manifest_version: 3, version: "1.0.0" }));
+    }
+    syncAllVersions("2.0.0", tmp);
+    assert.equal(fs.readFileSync(path.join(tmp, "VERSION"), "utf8").trim(), "2.0.0");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "package.json"), "utf8")).version, "2.0.0");
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "package-lock.json"), "utf8")).packages[""].version, "2.0.0");
+    for (const t of ALL_TARGETS) {
+      assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8")).version, "2.0.0");
+    }
+    assert.throws(() => assertValidSemVer("2.0"));
+    assert.match(stampManifestJson('{"version":"1.0.0"}', "2.1.0"), /"version": "2.1.0"/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("selective CI classifier isolates docs, browser targets, helpers, scripts, and tooling", () => {
+  assert.deepEqual(classifyChangedFiles(["README.md", "screenshots/a.png"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: false,
+    unit: false,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["docs/desktop.html"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: true,
+    scripts: false,
+    unit: true,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: true,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["extensions/safari/manifest.json"]), {
+    chrome: false,
+    firefox: false,
+    safari: true,
+    extensions_any: true,
+    parity: true,
+    website: false,
+    scripts: false,
+    unit: true,
+    packaging_targets: "safari",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: true,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["extensions/firefox/service-worker.js"]), {
+    chrome: false,
+    firefox: true,
+    safari: false,
+    extensions_any: true,
+    parity: true,
+    website: false,
+    scripts: false,
+    unit: true,
+    packaging_targets: "firefox",
+    e2e_chrome: false,
+    e2e_firefox: true,
+    e2e_safari: false,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["extensions/chrome/content.js"]), {
+    chrome: true,
+    firefox: false,
+    safari: false,
+    extensions_any: true,
+    parity: true,
+    website: false,
+    scripts: false,
+    unit: true,
+    packaging_targets: "chrome",
+    e2e_chrome: true,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["tests/e2e/helpers/portal.mjs"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: false,
+    packaging_targets: "",
+    e2e_chrome: true,
+    e2e_firefox: true,
+    e2e_safari: true,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["tests/e2e/safari.mjs"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: false,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: true,
+    e2e_website: false,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["tests/website/smoke.mjs"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: false,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: true,
+  });
+
+  assert.deepEqual(classifyChangedFiles(["scripts/lint.mjs"]), {
+    chrome: true,
+    firefox: true,
+    safari: true,
+    extensions_any: false,
+    parity: true,
+    website: true,
+    scripts: true,
+    unit: true,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: false,
+  });
+
+  assert.equal(classifyChangedFiles(["scripts/build-zips.mjs"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles(["VERSION"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles(["scripts/config.mjs"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/workflows/release.yml"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/actions/setup-playwright/action.yml"]).e2e_firefox, true);
+  assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
+});
+
+test("CI and Release workflows keep valid change outputs, status gates, and owner protections", () => {
+  const ciYml = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
+  const releaseYml = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const actionYml = fs.readFileSync(path.join(ROOT, ".github/actions/setup-playwright/action.yml"), "utf8");
+
+  const validKeys = new Set(Object.keys(classifyChangedFiles([])));
+  for (const match of ciYml.matchAll(/needs\.changes\.outputs\.([a-z0-9_]+)/g)) {
+    assert.ok(validKeys.has(match[1]), `ci.yml references unknown changes output key: ${match[1]}`);
+  }
+
+  const jobsSection = ciYml.slice(ciYml.indexOf("\njobs:\n"));
+  const needsMatch = jobsSection.match(/ci-status:[\s\S]*?needs:\s*\[([^\]]+)\]/);
+  assert.ok(needsMatch, "ci-status job missing needs list");
+  const gatedJobs = new Set(needsMatch[1].split(",").map(s => s.trim()));
+  for (const jobMatch of jobsSection.matchAll(/^  ([a-z0-9-]+):\s*$/gm)) {
+    const jobName = jobMatch[1];
+    if (jobName !== "ci-status") {
+      assert.ok(gatedJobs.has(jobName), `Job "${jobName}" is not gated by ci-status`);
+    }
+  }
+
+  assert.match(ciYml, /^permissions:\s*\{\s*\}/m);
+  assert.match(releaseYml, /^permissions:\s*\{\s*\}/m);
+  assert.match(releaseYml, /github\.ref\s*==\s*'refs\/heads\/main'/);
+  assert.match(releaseYml, /GITHUB_ACTOR"\s*!=\s*"\$GITHUB_REPOSITORY_OWNER"/);
+  assert.match(releaseYml, /environment:\s*\r?\n\s*name:\s*production/);
+  assert.match(actionYml, /--no-shell/);
+});
+
+test("lint validates browser compatibility matrix, unsafe code patterns, and metadata parity", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-lint-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
+    for (const t of ALL_TARGETS) {
+      fs.cpSync(path.join(ROOT, "extensions", t), path.join(tmp, "extensions", t), { recursive: true });
+      validateExtensionTarget(t, tmp);
+    }
+    validateReleaseMetadataParity(tmp);
+
+    const readM = t => JSON.parse(fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8"));
+    const writeM = (t, data) => fs.writeFileSync(path.join(tmp, "extensions", t, "manifest.json"), JSON.stringify(data, null, 2));
+
+    const originals = Object.fromEntries(ALL_TARGETS.map(t => [t, fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8")]));
+    const restoreManifests = () => {
+      for (const t of ALL_TARGETS) {
+        fs.writeFileSync(path.join(tmp, "extensions", t, "manifest.json"), originals[t], "utf8");
+      }
+    };
+
+    const chromeValidSplit = readM("chrome");
+    chromeValidSplit.incognito = "split";
+    const firefoxValidSpanning = readM("firefox");
+    firefoxValidSpanning.incognito = "spanning";
+    writeM("chrome", chromeValidSplit);
+    writeM("firefox", firefoxValidSpanning);
+    validateExtensionTarget("chrome", tmp);
+    validateExtensionTarget("firefox", tmp);
+    validateReleaseMetadataParity(tmp);
+
+    const origChromeContent = fs.readFileSync(path.join(tmp, "extensions/chrome/content.js"), "utf8");
+    fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent + "\nconst chromeSpecificHelper = true;\n");
+    validateExtensionTarget("chrome", tmp);
+    validateReleaseMetadataParity(tmp);
+    fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent);
+
+    const badManifestCases = [
+      { target: "firefox", mutate: m => { m.incognito = "split"; }, re: /unsupported incognito mode/ },
+      { target: "safari", mutate: m => { m.incognito = "split"; }, re: /unsupported incognito mode/ },
+      { target: "chrome", mutate: m => { m.incognito = "not_allowed"; }, re: /unsupported incognito mode/ },
+      { target: "chrome", mutate: m => { m.background.scripts = ["bg.js"]; }, re: /unsupported background\.scripts/ },
+      { target: "firefox", mutate: m => { m.background.service_worker = "sw.js"; }, re: /unsupported background\.service_worker/ },
+      { target: "safari", mutate: m => { m.background = { scripts: ["bg.js"], persistent: true }; }, re: /unsupported background\.persistent/ },
+      { target: "firefox", mutate: m => { m.update_url = "https://example.com/u.xml"; }, re: /unsupported or disallowed manifest key "update_url"/ },
+      { target: "safari", mutate: m => { m.minimum_chrome_version = "121"; }, re: /unsupported or disallowed manifest key "minimum_chrome_version"/ },
+      { target: "chrome", mutate: m => { m.browser_action = {}; }, re: /disallowed manifest key "browser_action"/ },
+      { target: "chrome", mutate: m => { m.content_security_policy = { extension_pages: "script-src 'self' 'unsafe-eval'" }; }, re: /unsafe CSP directive/ },
+      { target: "chrome", mutate: m => { m.host_permissions.push("<all_urls>"); }, re: /overly broad host_permission/ },
+      { target: "chrome", mutate: m => { m.host_permissions.push("https://*.com/*"); }, re: /overly broad host_permission/ },
+      { target: "firefox", mutate: m => { m.host_permissions.push("http://elearning.paruluniversity.ac.in/*"); }, re: /must use https:\/\// },
+    ];
+
+    for (const tc of badManifestCases) {
+      restoreManifests();
+      const m = readM(tc.target);
+      tc.mutate(m);
+      writeM(tc.target, m);
+      assert.throws(() => validateExtensionTarget(tc.target, tmp), tc.re, `Expected lint rejection on ${tc.target}`);
+    }
+    restoreManifests();
+
+    const scriptTests = [
+      { target: "chrome", file: "content.js", append: '\nsetTimeout("alert(1)", 10);\n', re: /string-argument timer/ },
+      { target: "chrome", file: "content.js", append: "\neval('1+1');\n", re: /eval\(\)/ },
+      { target: "chrome", file: "content.js", append: "\nnew Function('return 1')();\n", re: /new Function\(\)/ },
+      { target: "chrome", file: "content.js", append: "\nel.outerHTML = 'x';\n", re: /outerHTML assignment/ },
+      { target: "chrome", file: "content.js", append: '\nconst u = "http://evil.example.com/a.pdf";\n', re: /insecure http:\/\/ URL/ },
+      { target: "chrome", file: "service-worker.js", append: "\nwindow.foo = 1;\n", re: /unavailable in MV3 background/ },
+      { target: "chrome", file: "service-worker.js", append: "\nconst x = new XMLHttpRequest();\n", re: /XMLHttpRequest unavailable in MV3 background/ },
+      { target: "safari", file: "content.js", append: "\nchrome.downloads.download({});\n", re: /Undeclared downloads API/ },
+    ];
+
+    for (const sc of scriptTests) {
+      const fp = path.join(tmp, "extensions", sc.target, sc.file);
+      const orig = fs.readFileSync(fp, "utf8");
+      try {
+        fs.writeFileSync(fp, orig + sc.append);
+        assert.throws(() => validateExtensionTarget(sc.target, tmp), sc.re, `Expected JS rejection on ${sc.target}/${sc.file}`);
+      } finally {
+        fs.writeFileSync(fp, orig);
+      }
+    }
+
+    const driftChrome = readM("chrome");
+    driftChrome.version = "1.0.1";
+    writeM("chrome", driftChrome);
+    assert.throws(() => validateReleaseMetadataParity(tmp), /manifest\.version drifted/);
+
+    restoreManifests();
+    const driftDesc = readM("chrome");
+    driftDesc.description = "Different description";
+    writeM("chrome", driftDesc);
+    assert.throws(() => validateReleaseMetadataParity(tmp), /manifest\.description drifted/);
+
+    restoreManifests();
+    const safariM = readM("safari");
+    const safariIcon48 = path.join(tmp, "extensions/safari", safariM.icons["48"]);
+    const mutatedBytes = Buffer.from(fs.readFileSync(safariIcon48));
+    mutatedBytes[mutatedBytes.length - 1] ^= 0x01;
+    fs.writeFileSync(safariIcon48, mutatedBytes);
+    assert.throws(() => validateReleaseMetadataParity(tmp), /icon 48px drifted/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

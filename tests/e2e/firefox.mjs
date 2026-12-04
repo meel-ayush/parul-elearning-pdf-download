@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { firefox } from "playwright";
+import {
+  SAMPLE_PDF,
+  collectDiskFiles,
+  startLocalConnectProxy,
+  startMockHttpsServer,
+  triggerAndCaptureTabUrl,
+  waitUntil,
+} from "./helpers/portal.mjs";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const EXT_DIR = path.join(ROOT, "extensions", "firefox");
+
+async function getFreePort() {
+  return new Promise(resolve => {
+    const s = net.createServer();
+    s.listen(0, "127.0.0.1", () => {
+      const p = s.address().port;
+      s.close(() => resolve(p));
+    });
+  });
+}
+
+async function connectRdpWithRetry(port, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const s = net.connect({ port, host: "127.0.0.1" });
+        s.once("connect", () => resolve(s));
+        s.once("error", reject);
+      });
+    } catch {
+      await new Promise(r => setTimeout(r, 150));
+    }
+  }
+  throw new Error(`Timed out connecting to Firefox RDP on port ${port}`);
+}
+
+async function installFirefoxAddon(port, addonPath) {
+  const sock = await connectRdpWithRetry(port);
+  return new Promise((resolve, reject) => {
+    let buf = Buffer.alloc(0);
+    const send = obj => {
+      const raw = Buffer.from(JSON.stringify(obj), "utf8");
+      sock.write(Buffer.concat([Buffer.from(`${raw.length}:`, "ascii"), raw]));
+    };
+    let rootRequested = false;
+    sock.on("data", chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      while (true) {
+        const colon = buf.indexOf(0x3a);
+        if (colon === -1) break;
+        const len = Number(buf.subarray(0, colon).toString("ascii"));
+        if (!Number.isFinite(len) || buf.length < colon + 1 + len) break;
+        const msg = JSON.parse(buf.subarray(colon + 1, colon + 1 + len).toString("utf8"));
+        buf = buf.subarray(colon + 1 + len);
+        if (msg.applicationType && !rootRequested) {
+          rootRequested = true;
+          send({ to: "root", type: "getRoot" });
+        } else if (msg.addonsActor) {
+          send({ to: msg.addonsActor, type: "installTemporaryAddon", addonPath });
+        } else if (msg.addon) {
+          sock.end();
+          resolve(msg.addon);
+          return;
+        } else if (msg.error) {
+          sock.end();
+          reject(new Error(`${msg.error}: ${msg.message || ""}`));
+          return;
+        }
+      }
+    });
+    sock.once("error", reject);
+  });
+}
+
+async function main() {
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "parul-firefox-e2e-"));
+  const profileDir = path.join(tempRoot, "profile");
+  const downloadsDir = path.join(tempRoot, "downloads");
+  fs.mkdirSync(profileDir, { recursive: true });
+  fs.mkdirSync(downloadsDir, { recursive: true });
+
+  const { server: httpsServer, port: httpsPort } = await startMockHttpsServer();
+  const { proxy: proxyServer, port: proxyPort } = await startLocalConnectProxy(httpsPort);
+  const rdpPort = await getFreePort();
+
+  const pageErrors = [];
+  let context;
+  try {
+    context = await firefox.launchPersistentContext(profileDir, {
+      headless: true,
+      viewport: { width: 1280, height: 720 },
+      ignoreHTTPSErrors: true,
+      proxy: { server: `http://127.0.0.1:${proxyPort}` },
+      args: ["-start-debugger-server", String(rdpPort)],
+      firefoxUserPrefs: {
+        "devtools.debugger.remote-enabled": true,
+        "devtools.debugger.prompt-connection": false,
+        "xpinstall.signatures.required": false,
+        "browser.download.folderList": 2,
+        "browser.download.dir": downloadsDir,
+        "browser.download.useDownloadDir": true,
+      },
+    });
+
+    const addon = await installFirefoxAddon(rdpPort, EXT_DIR);
+    assert.equal(addon.id, "parul-elearning-pdf-download@meel-ayush.github.io");
+
+    const page = await context.newPage();
+    page.on("pageerror", err => pageErrors.push(err.message));
+
+    await page.goto("https://edorer.com/", { waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("#parul-pdf-helper-root").count(), 0, "Firefox HUD must not inject outside portal origin");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms", { waitUntil: "domcontentloaded" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c1/student", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    assert.equal(await page.evaluate(() => document.getElementById("parul-pdf-helper-root")?.shadowRoot), null);
+    await page.waitForTimeout(800);
+
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+
+    const openedUrl = await triggerAndCaptureTabUrl(
+      context,
+      () => page.keyboard.press("Enter"),
+      "Signature=abc%2Bdef%3D"
+    );
+    assert.ok(openedUrl.includes("Signature=abc%2Bdef%3D"), `Firefox Open in Tab lost signed URL: ${openedUrl}`);
+
+    await page.bringToFront();
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+
+    const savedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox extension download did not write PDF to disk", 8000);
+
+    assert.ok(savedPdf.includes("Parul eLearning PDFs"), `Expected Parul eLearning PDFs subfolder in Firefox download path: ${savedPdf}`);
+    assert.ok(fs.readFileSync(savedPdf).equals(SAMPLE_PDF), "Firefox downloaded PDF bytes mismatch");
+
+    await page.evaluate(() => window.leaveViewer());
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c2/perf", { waitUntil: "domcontentloaded" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "domcontentloaded" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+
+    assert.equal(pageErrors.length, 0, `Unexpected Firefox page errors: ${pageErrors.join("; ")}`);
+    console.log("Firefox extension E2E tests passed.");
+  } finally {
+    if (context) await context.close();
+    proxyServer.close();
+    httpsServer.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
+main().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
