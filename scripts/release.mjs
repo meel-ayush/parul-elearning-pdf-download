@@ -5,7 +5,7 @@ const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 
 export function parseSemVer(raw) {
   if (typeof raw !== "string") return null;
-  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/i);
   if (!m) return null;
   return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
 }
@@ -56,10 +56,11 @@ export function resolveStableReleaseTarget(releases, inputMode, customVersion, f
 
   let targetVersion;
   if (inputMode === "custom") {
-    if (!parseSemVer(customVersion)) {
+    const cleanCustom = String(customVersion || "").trim();
+    if (!parseSemVer(cleanCustom)) {
       throw new Error(`Invalid custom version: "${customVersion}". Expected X.Y.Z.`);
     }
-    targetVersion = customVersion.replace(/^v/, "");
+    targetVersion = cleanCustom.replace(/^v/i, "");
   } else if (inputMode === "next-patch" || inputMode === "minor" || inputMode === "major") {
     const base = stable.length > 0 ? currentBase : fileVersion;
     targetVersion = stable.length > 0 ? bumpSemVer(base, inputMode) : fileVersion;

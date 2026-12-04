@@ -35,6 +35,7 @@ export function classifyChangedFiles(files) {
   const ciWorkflow = matches([/^\.github\/workflows\/ci\.yml$/]);
   const setupAction = matches([/^\.github\/actions\//]);
   const releaseWorkflow = matches([/^\.github\/workflows\/release\.yml$/]);
+  const guardGovernance = matches([/^\.github\/workflows\/pr-guard\.yml$/, /^\.github\/CODEOWNERS$/]);
   const sharedTooling = pkg || ciWorkflow || changesScript || releaseScripts;
 
   const out = {};
@@ -44,8 +45,8 @@ export function classifyChangedFiles(files) {
   out.extensions_any = extensionsAny || sharedTooling;
   out.parity = extensionsAny || lintScript || sharedTooling;
   out.website = website || lintScript || sharedTooling;
-  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || unitTests || e2eAnyTests || websiteTests || sharedTooling;
-  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || unitTests || sharedTooling;
+  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || sharedTooling;
+  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || sharedTooling;
   out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseWorkflow || sharedTooling).join(",");
   for (const t of TARGETS) {
     out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || sharedTooling;

@@ -90,6 +90,8 @@ async function assertResponsiveHealth(page, label) {
     const brokenHashLinks = [];
     const siblingOverlaps = [];
 
+    const unlabeledButtons = [];
+
     const isVisible = el => {
       const style = getComputedStyle(el);
       if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
@@ -99,7 +101,7 @@ async function assertResponsiveHealth(page, label) {
 
     const describeEl = el => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className ? "." + String(el.className).trim().split(/\s+/).join(".") : ""}`;
 
-    for (const el of document.querySelectorAll("h1,h2,h3,p,a,button,code,.device-card,.card,.step-card,.code-box,.tab-btn,.method-card,.upi-box")) {
+    for (const el of document.querySelectorAll("h1,h2,h3,p,li,a,button,code,.device-card,.card,.step-card,.code-box,.tab-btn,.method-card,.upi-box")) {
       if (!isVisible(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.left < -2 || r.right > vw + 2) {
@@ -109,8 +111,12 @@ async function assertResponsiveHealth(page, label) {
         if (r.width < 28 || r.height < 28) {
           tinyControls.push({ el: describeEl(el), w: Math.round(r.width), h: Math.round(r.height) });
         }
+        if (el.tagName === "BUTTON") {
+          const labelText = (el.getAttribute("aria-label") || el.textContent || "").trim();
+          if (!labelText) unlabeledButtons.push(describeEl(el));
+        }
       }
-      if (el.tagName === "P") {
+      if (el.tagName === "P" || el.tagName === "LI") {
         const fsPx = parseFloat(getComputedStyle(el).fontSize);
         if (fsPx < 12) {
           tinyFonts.push({ el: describeEl(el), fontSize: fsPx });
@@ -163,6 +169,7 @@ async function assertResponsiveHealth(page, label) {
       bodyScrollWidth,
       clipped,
       tinyControls,
+      unlabeledButtons,
       tinyFonts,
       siblingOverlaps,
       brokenImages,
@@ -176,6 +183,7 @@ async function assertResponsiveHealth(page, label) {
   assert.ok(audit.bodyScrollWidth <= audit.vw + 1, `${label}: body overflow ${audit.bodyScrollWidth} > ${audit.vw}`);
   assert.deepEqual(audit.clipped, [], `${label}: clipped elements`);
   assert.deepEqual(audit.tinyControls, [], `${label}: undersized controls (<28px)`);
+  assert.deepEqual(audit.unlabeledButtons, [], `${label}: unlabeled buttons`);
   assert.deepEqual(audit.tinyFonts, [], `${label}: illegible body font (<12px)`);
   assert.deepEqual(audit.siblingOverlaps, [], `${label}: overlapping elements`);
   assert.deepEqual(audit.brokenImages, [], `${label}: broken images`);
@@ -195,6 +203,13 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "ayushmeel@ptyes");
 
   await page.goto(`${baseUrl}/desktop.html`, { waitUntil: "load" });
+  const releaseHrefs = await page.locator("a[href]").evaluateAll(els => els.map(a => a.getAttribute("href")));
+  for (const target of ["chrome", "firefox", "safari"]) {
+    assert.ok(
+      releaseHrefs.some(h => h && h.includes(`meel-ayush/parul-elearning-pdf-download/releases/`) && h.includes(`parul-elearning-pdf-download-${target}.zip`)),
+      `${viewportLabel}: desktop.html missing rendered release link for ${target}`
+    );
+  }
   await page.locator("#btnFirefox").click();
   assert.ok(await page.locator("#panelFirefox").evaluate(el => el.classList.contains("active")));
   assert.ok(!(await page.locator("#panelChromium").evaluate(el => el.classList.contains("active"))));

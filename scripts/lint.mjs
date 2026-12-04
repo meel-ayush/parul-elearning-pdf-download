@@ -306,6 +306,15 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
         !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(raw),
         `Deprecated Node 20 GitHub Action tag in ${rel}`
       );
+      if (rel.includes("workflows") && /\bpull_request_target\b/.test(raw)) {
+        assert.ok(
+          !/actions\/checkout/.test(raw),
+          `Security violation: pull_request_target workflow ${rel} must not use actions/checkout`
+        );
+      }
+      if (rel.includes("workflows")) {
+        assert.match(raw, /^permissions:\s*\{\s*\}/m, `Workflow ${rel} must restrict top-level permissions to {}`);
+      }
 
       const lines = raw.split(/\r?\n/);
       let runBlockIndent = null;

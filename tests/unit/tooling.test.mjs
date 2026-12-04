@@ -367,12 +367,29 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_safari: true,
     e2e_website: true,
   });
+  assert.deepEqual(classifyChangedFiles([".github/workflows/pr-guard.yml", ".github/CODEOWNERS"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: true,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: false,
+  });
   assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
 });
 
 test("CI and Release workflows keep valid change outputs, status gates, and owner protections", () => {
   const ciYml = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const releaseYml = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const prGuardYml = fs.readFileSync(path.join(ROOT, ".github/workflows/pr-guard.yml"), "utf8");
+  const codeowners = fs.readFileSync(path.join(ROOT, ".github/CODEOWNERS"), "utf8");
   const actionYml = fs.readFileSync(path.join(ROOT, ".github/actions/setup-playwright/action.yml"), "utf8");
 
   const validKeys = new Set(Object.keys(classifyChangedFiles([])));
@@ -419,6 +436,23 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /environment:\s*\r?\n\s*name:\s*production/);
   assert.match(actionYml, /--no-shell/);
   assert.match(ciYml, /CONFIGURATION_BUILD_DIR="\$BUILD_DIR"/);
+  assert.match(prGuardYml, /\bpull_request_target\b/);
+  assert.match(prGuardYml, /^permissions:\s*\{\s*\}/m);
+  assert.doesNotMatch(prGuardYml, /actions\/checkout/);
+  assert.match(prGuardYml, /gh api --paginate/);
+  assert.match(prGuardYml, /previous_filename/);
+  assert.match(prGuardYml, /gh pr close/);
+  for (const protectedFile of [
+    "VERSION",
+    ".github/workflows/pr-guard.yml",
+    ".github/workflows/release.yml",
+    ".github/CODEOWNERS",
+    "scripts/release.mjs",
+    "scripts/version.mjs",
+  ]) {
+    assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
+  }
+  assert.match(codeowners, /@meel-ayush/);
 });
 
 test("lint validates browser compatibility matrix, unsafe code patterns, and metadata parity", () => {
@@ -530,19 +564,28 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
     fs.mkdirSync(path.join(tmp, ".github/workflows"), { recursive: true });
-    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n");
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n");
     validateWorkflowAndTooling(tmp);
 
-    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v4\n");
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
+    assert.throws(() => validateWorkflowAndTooling(tmp), /must restrict top-level permissions/);
+
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\non: pull_request_target\nsteps:\n  - uses: actions/checkout@v7\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /must not use actions\/checkout/);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v4\n");
     assert.throws(() => validateWorkflowAndTooling(tmp), /Deprecated Node 20 GitHub Action/);
 
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),
-      "steps:\n  - run: |\n      echo ${{ inputs.bad }}\n"
+      "permissions: {}\nsteps:\n  - run: |\n      echo ${{ inputs.bad }}\n"
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
-    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "9.9.9" }));
     assert.throws(() => validateWorkflowAndTooling(tmp), /package\.json version/);
   } finally {
