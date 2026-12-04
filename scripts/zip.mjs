@@ -39,7 +39,7 @@ export function createDeterministicZip(entries) {
   let offset = 0;
 
   for (const entry of sorted) {
-    if (!entry.name || entry.name.startsWith("/") || entry.name.includes("..")) {
+    if (!entry.name || entry.name.startsWith("/") || /^[A-Za-z]:/.test(entry.name) || entry.name.split("/").includes("..")) {
       throw new Error(`Invalid archive entry name: ${entry.name}`);
     }
     if (seen.has(entry.name)) {
@@ -49,6 +49,9 @@ export function createDeterministicZip(entries) {
 
     const nameBuf = Buffer.from(entry.name, "utf8");
     const raw = entry.data;
+    if (raw.length > 0xffffffff) {
+      throw new Error(`Archive entry exceeds 4GB ZIP limit: ${entry.name}`);
+    }
     const crc = crc32(raw);
     const compressed = zlib.deflateRawSync(raw, { level: 9 });
     const useStore = compressed.length >= raw.length;

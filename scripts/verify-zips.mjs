@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { collectExtensionEntries, parsePackagerArgs, readAndVerifyZip } from "./zip.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+const DIST = process.env.PARUL_DIST_DIR ? path.resolve(process.env.PARUL_DIST_DIR) : path.join(ROOT, "dist");
 const { targets, versionOverride } = parsePackagerArgs(process.argv.slice(2));
 
 const sumsPath = path.join(DIST, "SHA256SUMS.txt");
@@ -24,11 +24,15 @@ const sumsMap = new Map(
     })
 );
 
-assert.equal(sumsMap.size, targets.length, `SHA256SUMS.txt entry count (${sumsMap.size}) != requested targets (${targets.length})`);
+const distZips = fs.readdirSync(DIST).filter(name => name.endsWith(".zip"));
+for (const dz of distZips) {
+  assert.ok(sumsMap.has(dz), `Unindexed archive in dist/: ${dz}`);
+}
 
 for (const target of targets) {
   const zipName = `parul-elearning-pdf-download-${target}.zip`;
   const zipPath = path.join(DIST, zipName);
+  assert.ok(sumsMap.has(zipName), `Missing checksum entry for ${zipName}`);
   assert.ok(fs.existsSync(zipPath), `Missing archive: dist/${zipName}`);
 
   const zipBuf = fs.readFileSync(zipPath);

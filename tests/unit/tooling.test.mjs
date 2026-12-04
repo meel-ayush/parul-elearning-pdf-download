@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -47,7 +48,11 @@ test("zip builder produces deterministic archives and rejects corruption or trav
   assert.throws(() => readAndVerifyZip(corrupted));
   assert.throws(() => readAndVerifyZip(Buffer.concat([zip1, Buffer.from([0x00])])));
   assert.throws(() => createDeterministicZip([{ name: "../escape.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "sub/../escape.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "C:/abs.txt", data: Buffer.from("x") }]));
   assert.throws(() => createDeterministicZip([{ name: "/abs.txt", data: Buffer.from("x") }]));
+  const doubleDotZip = createDeterministicZip([{ name: "foo..bar.js", data: Buffer.from("ok") }]);
+  assert.equal(readAndVerifyZip(doubleDotZip).get("foo..bar.js").toString("utf8"), "ok");
   assert.throws(() =>
     createDeterministicZip([
       { name: "dup.txt", data: Buffer.from("1") },
@@ -347,7 +352,21 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
   assert.equal(classifyChangedFiles(["VERSION"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles(["scripts/config.mjs"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).e2e_chrome, true);
-  assert.equal(classifyChangedFiles([".github/actions/setup-playwright/action.yml"]).e2e_firefox, true);
+  assert.deepEqual(classifyChangedFiles([".github/actions/setup-playwright/action.yml"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: true,
+    packaging_targets: "",
+    e2e_chrome: true,
+    e2e_firefox: true,
+    e2e_safari: true,
+    e2e_website: true,
+  });
   assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
 });
 
@@ -528,5 +547,37 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     assert.throws(() => validateWorkflowAndTooling(tmp), /package\.json version/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("packager and lint CLIs reject tampering and unknown flags", () => {
+  const tmpDist = fs.mkdtempSync(path.join(os.tmpdir(), "parul-dist-"));
+  const env = { ...process.env, PARUL_DIST_DIR: tmpDist };
+  try {
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/build-zips.mjs"), "--targets=chrome,firefox"], { env, stdio: "pipe" });
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome,firefox"], { env, stdio: "pipe" });
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome"], { env, stdio: "pipe" });
+
+    const chromeZipPath = path.join(tmpDist, "parul-elearning-pdf-download-chrome.zip");
+    const origZip = fs.readFileSync(chromeZipPath);
+    const badZip = Buffer.from(origZip);
+    badZip[badZip.length - 10] ^= 0xff;
+    fs.writeFileSync(chromeZipPath, badZip);
+    assert.throws(() =>
+      execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome"], { env, stdio: "pipe" })
+    );
+
+    fs.writeFileSync(chromeZipPath, origZip);
+    fs.writeFileSync(path.join(tmpDist, "extra-unindexed.zip"), origZip);
+    assert.throws(() =>
+      execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome"], { env, stdio: "pipe" })
+    );
+    fs.rmSync(path.join(tmpDist, "extra-unindexed.zip"));
+
+    assert.throws(() =>
+      execFileSync(process.execPath, [path.join(ROOT, "scripts/lint.mjs"), "--unknown-flag"], { stdio: "pipe" })
+    );
+  } finally {
+    fs.rmSync(tmpDist, { recursive: true, force: true });
   }
 });

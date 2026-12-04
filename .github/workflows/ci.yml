@@ -280,7 +280,7 @@ jobs:
       needs.package-verify.result != 'failure' &&
       needs.package-verify.result != 'cancelled' &&
       needs.changes.outputs.safari == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 10
     permissions:
       contents: read

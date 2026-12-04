@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { collectExtensionEntries, createDeterministicZip, parsePackagerArgs } from "./zip.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+const DIST = process.env.PARUL_DIST_DIR ? path.resolve(process.env.PARUL_DIST_DIR) : path.join(ROOT, "dist");
 const { targets, versionOverride } = parsePackagerArgs(process.argv.slice(2));
 
 fs.rmSync(DIST, { recursive: true, force: true });
