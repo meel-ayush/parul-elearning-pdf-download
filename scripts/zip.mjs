@@ -243,10 +243,12 @@ export function collectExtensionEntries(dir, versionOverride = null) {
   );
 }
 
+const IGNORED_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini", ".env"]);
+
 export function collectDirectoryEntries(dir, prefix = "") {
   const entries = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (entry.name === ".DS_Store" || entry.name === "Thumbs.db" || entry.name === "desktop.ini") continue;
+    if (IGNORED_FILES.has(entry.name.toLowerCase())) continue;
     if (entry.isSymbolicLink()) {
       throw new Error(`Refusing to package symlink: ${path.join(dir, entry.name)}`);
     }

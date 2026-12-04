@@ -31,6 +31,7 @@ runs:
         if [ "$TARGETS" = "all" ]; then
           TARGETS="chromium firefox webkit"
         fi
+        DEPS_TARGETS=""
         for b in $TARGETS; do
           BIN=$(node -e "process.stdout.write(require('playwright')[process.argv[1]].executablePath())" "$b")
           if [ "$CACHE_HIT" != "true" ] || [ ! -x "$BIN" ]; then
@@ -40,13 +41,12 @@ runs:
               npx playwright install "$b"
             fi
           fi
-          NEEDS_DEPS="false"
           if [ "$b" != "chromium" ]; then
-            NEEDS_DEPS="true"
+            DEPS_TARGETS="$DEPS_TARGETS $b"
           elif ldd "$BIN" 2>/dev/null | grep -q "not found"; then
-            NEEDS_DEPS="true"
-          fi
-          if [ "$NEEDS_DEPS" = "true" ]; then
-            npx playwright install-deps "$b"
+            DEPS_TARGETS="$DEPS_TARGETS $b"
           fi
         done
+        if [ -n "$DEPS_TARGETS" ]; then
+          npx playwright install-deps $DEPS_TARGETS
+        fi

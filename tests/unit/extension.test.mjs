@@ -182,6 +182,8 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
 
   assert.equal(validatePdfUrl("http://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
   assert.equal(validatePdfUrl("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:8443/a.pdf"), null);
+  assert.equal(validatePdfUrl("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:80/a.pdf"), null);
+  assert.equal(validatePdfUrl("https://[::1]/a.pdf"), null);
   assert.equal(validatePdfUrl("https://user:pass@edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
   assert.equal(validatePdfUrl("https://user@edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
   assert.equal(validatePdfUrl("javascript:alert(1)"), null);
