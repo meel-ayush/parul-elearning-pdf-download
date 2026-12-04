@@ -290,8 +290,14 @@ async function main() {
 
       for (const file of PAGES) {
         const pageErrors = [];
+        const consoleErrors = [];
         const localFailures = [];
         const onPageError = err => pageErrors.push(err.message);
+        const onConsole = msg => {
+          if (msg.type() === "error" && !/ERR_FAILED|net::ERR_BLOCKED/i.test(msg.text())) {
+            consoleErrors.push(msg.text());
+          }
+        };
         const onResponse = res => {
           if (res.url().startsWith(baseUrl) && res.status() >= 400) {
             localFailures.push(`${res.status()} ${res.url()}`);
@@ -299,6 +305,7 @@ async function main() {
         };
 
         page.on("pageerror", onPageError);
+        page.on("console", onConsole);
         page.on("response", onResponse);
 
         try {
@@ -327,9 +334,11 @@ async function main() {
           }
 
           assert.equal(pageErrors.length, 0, `${file} (${vp.name}): pageerror: ${pageErrors.join("; ")}`);
+          assert.equal(consoleErrors.length, 0, `${file} (${vp.name}): console errors: ${consoleErrors.join("; ")}`);
           assert.equal(localFailures.length, 0, `${file} (${vp.name}): local HTTP errors: ${localFailures.join("; ")}`);
         } finally {
           page.off("pageerror", onPageError);
+          page.off("console", onConsole);
           page.off("response", onResponse);
         }
       }

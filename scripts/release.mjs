@@ -41,7 +41,7 @@ export function getPreReleases(releases) {
 
 export function computeNextPreReleaseVersion(releases, fallbackVersion = "1.0.0") {
   const stable = getSortedStableReleases(releases);
-  const base = stable.length > 0 ? stable[0].tagName.replace(/^v/, "") : fallbackVersion;
+  const base = stable.length > 0 ? stable[0].tagName.replace(/^v/i, "") : fallbackVersion;
   const nextVer = bumpSemVer(base, "patch");
   return {
     baseStableTag: stable.length > 0 ? stable[0].tagName : "",
@@ -50,34 +50,25 @@ export function computeNextPreReleaseVersion(releases, fallbackVersion = "1.0.0"
   };
 }
 
-export function resolveStableReleaseTarget(releases, inputMode, customVersion, fileVersion) {
+export function resolveStableReleaseTarget(releases, fileVersion) {
+  const cleanFile = String(fileVersion || "").trim().replace(/^v/i, "");
+  if (!parseSemVer(cleanFile)) {
+    throw new Error(`Invalid VERSION file value: "${fileVersion}". Expected X.Y.Z.`);
+  }
+
   const stable = getSortedStableReleases(releases);
-  const currentBase = stable.length > 0 ? stable[0].tagName.replace(/^v/, "") : "0.0.0";
+  const currentBase = stable.length > 0 ? stable[0].tagName.replace(/^v/i, "") : "0.0.0";
 
-  let targetVersion;
-  if (inputMode === "custom") {
-    const cleanCustom = String(customVersion || "").trim();
-    if (!parseSemVer(cleanCustom)) {
-      throw new Error(`Invalid custom version: "${customVersion}". Expected X.Y.Z.`);
-    }
-    targetVersion = cleanCustom.replace(/^v/i, "");
-  } else if (inputMode === "next-patch" || inputMode === "minor" || inputMode === "major") {
-    const base = stable.length > 0 ? currentBase : fileVersion;
-    targetVersion = stable.length > 0 ? bumpSemVer(base, inputMode) : fileVersion;
-  } else {
-    targetVersion = fileVersion;
+  if (stable.some(r => compareSemVer(r.tagName, cleanFile) === 0)) {
+    throw new Error(`Stable release v${cleanFile} already exists.`);
   }
-
-  if (stable.some(r => compareSemVer(r.tagName, targetVersion) === 0)) {
-    throw new Error(`Stable release v${targetVersion} already exists.`);
-  }
-  if (stable.length > 0 && compareSemVer(targetVersion, currentBase) <= 0) {
-    throw new Error(`Target stable version v${targetVersion} must be greater than current v${currentBase}.`);
+  if (stable.length > 0 && compareSemVer(cleanFile, currentBase) <= 0) {
+    throw new Error(`VERSION v${cleanFile} must be greater than latest stable release v${currentBase}.`);
   }
 
   return {
-    targetVersion,
-    targetTag: `v${targetVersion}`,
+    targetVersion: cleanFile,
+    targetTag: `v${cleanFile}`,
     baseTag: stable.length > 0 ? stable[0].tagName : "",
   };
 }
@@ -119,10 +110,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
     process.stdout.write(JSON.stringify(computeNextPreReleaseVersion(releases, fallback)));
   } else if (mode === "resolve-stable") {
     const releases = JSON.parse(process.argv[3] || "[]");
-    const kind = process.argv[4] || "next-patch";
-    const custom = process.argv[5] || "";
-    const fileVer = process.argv[6] || "1.0.0";
-    process.stdout.write(JSON.stringify(resolveStableReleaseTarget(releases, kind, custom, fileVer)));
+    const fileVer = process.argv[4] || "1.0.0";
+    process.stdout.write(JSON.stringify(resolveStableReleaseTarget(releases, fileVer)));
   } else if (mode === "cleanup") {
     const releases = JSON.parse(process.argv[3] || "[]");
     const publishedMode = process.argv[4];

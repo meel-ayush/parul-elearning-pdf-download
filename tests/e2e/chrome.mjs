@@ -144,6 +144,15 @@ async function main() {
     const perfFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
     assert.ok(perfFilename.includes("Lab Manual") && perfFilename.endsWith(".pdf"), `Expected cleaned perf PDF filename, got: ${perfFilename}`);
 
+    const pagesBeforePerfDownload = context.pages().length;
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const perfDlItem = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Lab Manual"));
+    }, "Expected Lab Manual download item in chrome.downloads", 6000);
+    assert.equal(context.pages().length, pagesBeforePerfDownload, "Perf Download button must not open a new tab");
+    assert.ok(fs.readFileSync(perfDlItem.filename).equals(SAMPLE_PDF), "Perf downloaded PDF contents mismatch");
+
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "domcontentloaded" });
     await waitForToggleClass(cdp, "active-state");
     await clickShadowNode(cdp, n => hasClass(n, "active-state"));

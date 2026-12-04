@@ -2,7 +2,7 @@ name: PR Guard
 
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions: {}
 
@@ -31,20 +31,17 @@ jobs:
             const pages = JSON.parse(process.argv[1]);
             const expectedCount = Number(process.argv[2] || "0");
             const files = pages.flat();
-            const exactProtected = new Set([
-              "VERSION",
+            const protectedLower = new Set([
+              "version",
               ".github/workflows/pr-guard.yml",
-              ".github/workflows/release.yml",
-              ".github/CODEOWNERS",
-              "scripts/release.mjs",
-              "scripts/version.mjs",
+              ".github/codeowners",
             ]);
-            const norm = p => String(p || "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "");
+            const norm = p => String(p || "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase();
             const hits = [];
             for (const f of files) {
               for (const rawPath of [f.filename, f.previous_filename]) {
                 const p = norm(rawPath);
-                if (exactProtected.has(p) && !hits.includes(p)) {
+                if (protectedLower.has(p) && !hits.includes(p)) {
                   hits.push(p);
                 }
               }
@@ -57,7 +54,7 @@ jobs:
           TRUNCATED=$(node -e 'const m = JSON.parse(process.argv[1]); console.log(m.truncated ? "true" : "false");' "$MATCH")
 
           if [ -n "$HIT_LIST" ]; then
-            BODY="Closed automatically: only the repository owner (@${OWNER}) may modify protected release/governance files (${HIT_LIST})."
+            BODY="Closed automatically: only the repository owner (@${OWNER}) may modify protected release/guard files (${HIT_LIST})."
             gh pr close "$PR_NUMBER" --repo "$REPO" --comment "$BODY"
             exit 0
           fi

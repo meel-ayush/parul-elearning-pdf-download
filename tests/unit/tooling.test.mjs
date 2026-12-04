@@ -107,34 +107,24 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     }
   );
 
-  assert.deepEqual(resolveStableReleaseTarget(running, "custom", "2.0.0", "1.0.0"), {
-    targetVersion: "2.0.0",
-    targetTag: "v2.0.0",
-    baseTag: "v1.0.0",
-  });
-  assert.deepEqual(resolveStableReleaseTarget(running, "next-patch", "", "1.0.0"), {
+  assert.deepEqual(resolveStableReleaseTarget(running, "1.0.1"), {
     targetVersion: "1.0.1",
     targetTag: "v1.0.1",
     baseTag: "v1.0.0",
   });
-  assert.deepEqual(resolveStableReleaseTarget(running, "minor", "", "1.0.0"), {
-    targetVersion: "1.1.0",
-    targetTag: "v1.1.0",
-    baseTag: "v1.0.0",
-  });
-  assert.deepEqual(resolveStableReleaseTarget(running, "major", "", "1.0.0"), {
+  assert.deepEqual(resolveStableReleaseTarget(running, " V2.0.0 "), {
     targetVersion: "2.0.0",
     targetTag: "v2.0.0",
     baseTag: "v1.0.0",
   });
-  assert.deepEqual(resolveStableReleaseTarget(running, "file", "", "1.2.3"), {
-    targetVersion: "1.2.3",
-    targetTag: "v1.2.3",
-    baseTag: "v1.0.0",
+  assert.deepEqual(resolveStableReleaseTarget([], "1.0.0"), {
+    targetVersion: "1.0.0",
+    targetTag: "v1.0.0",
+    baseTag: "",
   });
-  assert.throws(() => resolveStableReleaseTarget(running, "custom", "1.0.0", "1.0.0"));
-  assert.throws(() => resolveStableReleaseTarget(running, "custom", "0.9.9", "1.0.0"));
-  assert.throws(() => resolveStableReleaseTarget(running, "custom", "2.0-invalid", "1.0.0"));
+  assert.throws(() => resolveStableReleaseTarget(running, "1.0.0"));
+  assert.throws(() => resolveStableReleaseTarget(running, "0.9.9"));
+  assert.throws(() => resolveStableReleaseTarget(running, "2.0-invalid"));
 
   assert.deepEqual(
     computeRetentionCleanup(
@@ -442,16 +432,11 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(prGuardYml, /gh api --paginate/);
   assert.match(prGuardYml, /previous_filename/);
   assert.match(prGuardYml, /gh pr close/);
-  for (const protectedFile of [
-    "VERSION",
-    ".github/workflows/pr-guard.yml",
-    ".github/workflows/release.yml",
-    ".github/CODEOWNERS",
-    "scripts/release.mjs",
-    "scripts/version.mjs",
-  ]) {
+  assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
+  for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
+  assert.ok(!prGuardYml.includes('".github/workflows/release.yml"'), "contributors may propose release.yml upgrades");
   assert.match(codeowners, /@meel-ayush/);
 });
 
@@ -556,10 +541,12 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     restoreManifests();
     const safariM = readM("safari");
     const safariIcon48 = path.join(tmp, "extensions/safari", safariM.icons["48"]);
-    const mutatedBytes = Buffer.from(fs.readFileSync(safariIcon48));
+    const origIconBytes = fs.readFileSync(safariIcon48);
+    const mutatedBytes = Buffer.from(origIconBytes);
     mutatedBytes[mutatedBytes.length - 1] ^= 0x01;
     fs.writeFileSync(safariIcon48, mutatedBytes);
     assert.throws(() => validateReleaseMetadataParity(tmp), /icon 48px drifted/);
+    fs.writeFileSync(safariIcon48, origIconBytes);
 
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
@@ -586,8 +573,18 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "9.9.9" }));
-    assert.throws(() => validateWorkflowAndTooling(tmp), /package\.json version/);
+    fs.writeFileSync(path.join(tmp, "VERSION"), "1.1.0\n");
+    validateReleaseMetadataParity(tmp);
+    validateWorkflowAndTooling(tmp);
+
+    fs.writeFileSync(path.join(tmp, "VERSION"), "0.9.0\n");
+    assert.throws(() => validateReleaseMetadataParity(tmp), /must not lag behind/);
+    assert.throws(() => validateWorkflowAndTooling(tmp), /must not be lower than/);
+
+    fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "9.9.9", packages: { "": { version: "9.9.9" } } }));
+    assert.throws(() => validateWorkflowAndTooling(tmp), /package-lock\.json version/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

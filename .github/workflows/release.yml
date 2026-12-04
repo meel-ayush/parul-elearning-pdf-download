@@ -9,22 +9,8 @@ on:
       - "VERSION"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "Release action"
-        type: choice
-        default: next-patch
-        options:
-          - next-patch
-          - minor
-          - major
-          - custom
-          - nightly
-      custom_version:
-        description: "Exact X.Y.Z version when mode is custom"
-        type: string
-        default: ""
       force:
-        description: "Force nightly rebuild even without code changes"
+        description: "Force nightly pre-release rebuild even without code changes"
         type: boolean
         default: false
 
@@ -64,24 +50,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_MODE: ${{ inputs.mode || 'nightly' }}
-          CUSTOM_VERSION: ${{ inputs.custom_version || '' }}
           FORCE_BUILD: ${{ inputs.force || 'false' }}
         run: |
           git fetch --tags --force origin
           FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
 
-          if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MODE" != "nightly" ]; }; then
+          if [ "$EVENT_NAME" = "push" ]; then
             if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
               echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
               exit 1
             fi
-            RESOLVE_MODE="$INPUT_MODE"
-            if [ "$EVENT_NAME" = "push" ]; then
-              RESOLVE_MODE="file"
-            fi
-            RESOLVED=$(node scripts/release.mjs resolve-stable "$RELEASES_JSON" "$RESOLVE_MODE" "$CUSTOM_VERSION" "$FILE_VERSION")
+            RESOLVED=$(node scripts/release.mjs resolve-stable "$RELEASES_JSON" "$FILE_VERSION")
             TARGET_VER=$(node -e "console.log(JSON.parse(process.argv[1]).targetVersion)" "$RESOLVED")
             TARGET_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).targetTag)" "$RESOLVED")
             BASE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).baseTag)" "$RESOLVED")
@@ -100,7 +80,7 @@ jobs:
           PRE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).preTag)" "$PRE_INFO")
           BASE_STABLE=$(node -e "console.log(JSON.parse(process.argv[1]).baseStableTag)" "$PRE_INFO")
 
-          CURRENT_PRE_TAG=$(node -e "const r = JSON.parse(process.argv[1]).find(x => !x.isDraft && x.isPrerelease); console.log(r ? r.tagName : '');" "$RELEASES_JSON")
+          CURRENT_PRE_TAG=$(node -e "const r = JSON.parse(process.argv[1]).filter(x => !x.isDraft && x.isPrerelease).sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0))[0]; console.log(r ? r.tagName : '');" "$RELEASES_JSON")
           CURRENT_PRE_SHA=""
           if [ -n "$CURRENT_PRE_TAG" ]; then
             CURRENT_PRE_SHA=$(git rev-parse -q --verify "refs/tags/${CURRENT_PRE_TAG}^{commit}" 2>/dev/null || echo "")

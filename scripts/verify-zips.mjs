@@ -4,10 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectExtensionEntries, parsePackagerArgs, readAndVerifyZip } from "./zip.mjs";
+import { readVersionFile } from "./version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = process.env.PARUL_DIST_DIR ? path.resolve(process.env.PARUL_DIST_DIR) : path.join(ROOT, "dist");
 const { targets, versionOverride } = parsePackagerArgs(process.argv.slice(2));
+const resolvedVersion = versionOverride || readVersionFile(ROOT);
 
 const sumsPath = path.join(DIST, "SHA256SUMS.txt");
 assert.ok(fs.existsSync(sumsPath), "Missing dist/SHA256SUMS.txt");
@@ -40,7 +42,7 @@ for (const target of targets) {
   assert.equal(actualSha, sumsMap.get(zipName), `SHA256 mismatch for ${zipName}`);
 
   const archived = readAndVerifyZip(zipBuf);
-  const expected = collectExtensionEntries(path.join(ROOT, "extensions", target), versionOverride);
+  const expected = collectExtensionEntries(path.join(ROOT, "extensions", target), resolvedVersion);
   assert.equal(archived.size, expected.length, `${zipName}: entry count mismatch`);
   assert.ok(archived.has("manifest.json"), `${zipName}: manifest.json must sit at archive root`);
 

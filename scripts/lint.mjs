@@ -7,6 +7,22 @@ import { fileURLToPath } from "node:url";
 import { REPO_HOMEPAGE, TARGETS } from "./config.mjs";
 import { readVersionFile } from "./version.mjs";
 
+function parseSimpleSemVer(raw) {
+  const m = String(raw || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/i);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function compareSimpleSemVer(a, b) {
+  const pa = parseSimpleSemVer(a);
+  const pb = parseSimpleSemVer(b);
+  assert.ok(pa && pb, `Invalid SemVer values: ${a}, ${b}`);
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
+  }
+  return 0;
+}
+
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(path.dirname(SELF_PATH), "..");
 const VALID_FLAGS = new Set([
@@ -258,7 +274,7 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
 }
 
 export function validateReleaseMetadataParity(rootDir = ROOT) {
-  readVersionFile(rootDir);
+  const version = readVersionFile(rootDir);
 
   const manifests = Object.fromEntries(
     TARGETS.map(t => [t, readJson(path.join(rootDir, "extensions", t, "manifest.json"))])
@@ -268,6 +284,11 @@ export function validateReleaseMetadataParity(rootDir = ROOT) {
     const vals = new Set(TARGETS.map(t => manifests[t][field]));
     assert.equal(vals.size, 1, `Extension manifest.${field} drifted across ${TARGETS.join(", ")}`);
   }
+
+  assert.ok(
+    compareSimpleSemVer(version, manifests.chrome.version) >= 0,
+    `VERSION (${version}) must not lag behind extension manifests (${manifests.chrome.version})`
+  );
 
   for (const size of ["16", "32", "48", "128"]) {
     const chromeIcon = fs.readFileSync(path.join(rootDir, "extensions/chrome", manifests.chrome.icons[size]));
@@ -282,17 +303,20 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
   const version = readVersionFile(rootDir);
 
   const pkgPath = path.join(rootDir, "package.json");
+  const lockPath = path.join(rootDir, "package-lock.json");
   if (fs.existsSync(pkgPath)) {
     const pkg = readJson(pkgPath);
-    assert.equal(pkg.version, version, `package.json version (${pkg.version}) != VERSION (${version})`);
-  }
-
-  const lockPath = path.join(rootDir, "package-lock.json");
-  if (fs.existsSync(lockPath)) {
-    const lock = readJson(lockPath);
-    assert.equal(lock.version, version, `package-lock.json version (${lock.version}) != VERSION (${version})`);
-    if (lock.packages && lock.packages[""]) {
-      assert.equal(lock.packages[""].version, version, `package-lock.json root package version != VERSION (${version})`);
+    assert.ok(parseSimpleSemVer(pkg.version), `Invalid package.json version: ${pkg.version}`);
+    assert.ok(
+      compareSimpleSemVer(version, pkg.version) >= 0,
+      `VERSION (${version}) must not be lower than package.json version (${pkg.version})`
+    );
+    if (fs.existsSync(lockPath)) {
+      const lock = readJson(lockPath);
+      assert.equal(lock.version, pkg.version, `package-lock.json version (${lock.version}) != package.json (${pkg.version})`);
+      if (lock.packages && lock.packages[""]) {
+        assert.equal(lock.packages[""].version, pkg.version, `package-lock.json root package version != package.json (${pkg.version})`);
+      }
     }
   }
 

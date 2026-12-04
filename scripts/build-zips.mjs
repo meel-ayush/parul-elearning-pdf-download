@@ -3,10 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { collectExtensionEntries, createDeterministicZip, parsePackagerArgs } from "./zip.mjs";
+import { readVersionFile } from "./version.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = process.env.PARUL_DIST_DIR ? path.resolve(process.env.PARUL_DIST_DIR) : path.join(ROOT, "dist");
 const { targets, versionOverride } = parsePackagerArgs(process.argv.slice(2));
+const resolvedVersion = versionOverride || readVersionFile(ROOT);
 
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(DIST, { recursive: true });
@@ -17,7 +19,7 @@ for (const target of targets) {
   const srcDir = path.join(ROOT, "extensions", target);
   const zipName = `parul-elearning-pdf-download-${target}.zip`;
   const zipPath = path.join(DIST, zipName);
-  const entries = collectExtensionEntries(srcDir, versionOverride);
+  const entries = collectExtensionEntries(srcDir, resolvedVersion);
   const zipBuf = createDeterministicZip(entries);
   fs.writeFileSync(zipPath, zipBuf);
 
