@@ -357,6 +357,25 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
     }
   }
 
+  for (const job of ["unit-tests", "package-verify"]) {
+    const blockMatch = jobsSection.match(new RegExp(`^  ${job}:[\\s\\S]*?(?=^  [a-z0-9-]+:|(?![\\s\\S]))`, "m"));
+    assert.ok(blockMatch, `Missing ${job} block`);
+    assert.match(blockMatch[0], /needs:\s*\[changes,\s*static-checks\]/, `${job} must fail fast on static-checks`);
+    assert.match(blockMatch[0], /needs\.static-checks\.result\s*!=\s*'failure'/);
+  }
+
+  for (const heavyJob of ["e2e-chrome", "e2e-firefox", "e2e-safari", "safari-xcode", "website-verify"]) {
+    const blockMatch = jobsSection.match(new RegExp(`^  ${heavyJob}:[\\s\\S]*?(?=^  [a-z0-9-]+:|(?![\\s\\S]))`, "m"));
+    assert.ok(blockMatch, `Missing ${heavyJob} block`);
+    assert.match(
+      blockMatch[0],
+      /needs:\s*\[changes,\s*static-checks,\s*unit-tests,\s*package-verify\]/,
+      `${heavyJob} must fail fast on static-checks, unit-tests, and package-verify`
+    );
+    assert.match(blockMatch[0], /needs\.unit-tests\.result\s*!=\s*'failure'/);
+    assert.match(blockMatch[0], /needs\.package-verify\.result\s*!=\s*'failure'/);
+  }
+
   assert.match(ciYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseYml, /github\.ref\s*==\s*'refs\/heads\/main'/);

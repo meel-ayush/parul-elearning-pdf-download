@@ -5,7 +5,7 @@
   "type": "module",
   "description": "CI test suite and deterministic extension packager for Parul eLearning PDF Download",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "lint": "node scripts/lint.mjs --all",
@@ -22,6 +22,6 @@
     "test": "npm run lint && npm run test:unit && npm run build:zips && npm run verify:zips && npm run test:e2e && npm run test:website"
   },
   "devDependencies": {
-    "playwright": "1.58.0"
+    "playwright": "1.65.2"
   }
 }

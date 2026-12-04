@@ -53,7 +53,7 @@ jobs:
 
   static-checks:
     needs: changes
-    if: needs.changes.outputs.extensions_any == 'true' || needs.changes.outputs.scripts == 'true'
+    if: needs.changes.outputs.extensions_any == 'true' || needs.changes.outputs.scripts == 'true' || needs.changes.outputs.website == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -67,6 +67,7 @@ jobs:
             extensions
             scripts
             tests
+            docs
             package.json
       - uses: actions/setup-node@v4
         with:
@@ -77,6 +78,7 @@ jobs:
           SCOPE_SAFARI: ${{ needs.changes.outputs.safari }}
           SCOPE_PARITY: ${{ needs.changes.outputs.parity }}
           SCOPE_SCRIPTS: ${{ needs.changes.outputs.scripts }}
+          SCOPE_DOCS: ${{ needs.changes.outputs.website }}
         run: |
           flags=""
           if [ "$SCOPE_CHROME" = "true" ]; then flags="$flags --chrome"; fi
@@ -84,11 +86,17 @@ jobs:
           if [ "$SCOPE_SAFARI" = "true" ]; then flags="$flags --safari"; fi
           if [ "$SCOPE_PARITY" = "true" ]; then flags="$flags --parity"; fi
           if [ "$SCOPE_SCRIPTS" = "true" ]; then flags="$flags --scripts"; fi
+          if [ "$SCOPE_DOCS" = "true" ]; then flags="$flags --docs"; fi
           node scripts/lint.mjs $flags
 
   unit-tests:
-    needs: changes
-    if: needs.changes.outputs.unit == 'true'
+    needs: [changes, static-checks]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.changes.outputs.unit == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -112,8 +120,13 @@ jobs:
       - run: npm run test:unit
 
   package-verify:
-    needs: changes
-    if: needs.changes.outputs.packaging_targets != ''
+    needs: [changes, static-checks]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.changes.outputs.packaging_targets != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -144,8 +157,17 @@ jobs:
           retention-days: 7
 
   e2e-chrome:
-    needs: changes
-    if: needs.changes.outputs.e2e_chrome == 'true'
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_chrome == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -170,8 +192,17 @@ jobs:
       - run: npm run test:e2e:chrome
 
   e2e-firefox:
-    needs: changes
-    if: needs.changes.outputs.e2e_firefox == 'true'
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_firefox == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -196,8 +227,17 @@ jobs:
       - run: npm run test:e2e:firefox
 
   e2e-safari:
-    needs: changes
-    if: needs.changes.outputs.e2e_safari == 'true'
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_safari == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -222,8 +262,17 @@ jobs:
       - run: npm run test:e2e:safari
 
   safari-xcode:
-    needs: changes
-    if: needs.changes.outputs.safari == 'true'
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.safari == 'true'
     runs-on: macos-latest
     timeout-minutes: 10
     permissions:
@@ -239,7 +288,7 @@ jobs:
           xcrun safari-web-extension-converter extensions/safari \
             --project-location "$TMP_XCODE" \
             --app-name "ParulPdfDownload" \
-            --bundle-identifier "io.github.meel-ayush.parul-elearning-pdf-download" \
+            --bundle-identifier "io.github.meel-ayush.ParulPdfDownload" \
             --macos-only \
             --force \
             --no-open \
@@ -255,8 +304,17 @@ jobs:
             build
 
   website-verify:
-    needs: changes
-    if: needs.changes.outputs.website == 'true' || needs.changes.outputs.e2e_website == 'true'
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_website == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -266,9 +324,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            VERSION
             docs
-            scripts
             tests/website
             package.json
             package-lock.json
@@ -277,14 +333,10 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
-      - if: needs.changes.outputs.website == 'true'
-        run: node scripts/lint.mjs --docs
-      - if: needs.changes.outputs.e2e_website == 'true'
-        uses: ./.github/actions/setup-playwright
+      - uses: ./.github/actions/setup-playwright
         with:
           browsers: chromium
-      - if: needs.changes.outputs.e2e_website == 'true'
-        run: npm run test:website
+      - run: npm run test:website
 
   ci-status:
     needs: [changes, static-checks, unit-tests, package-verify, e2e-chrome, e2e-firefox, e2e-safari, safari-xcode, website-verify]
