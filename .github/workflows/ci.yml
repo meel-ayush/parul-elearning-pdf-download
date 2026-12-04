@@ -177,7 +177,7 @@ jobs:
       needs.package-verify.result != 'cancelled' &&
       needs.changes.outputs.e2e_chrome == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -212,7 +212,7 @@ jobs:
       needs.package-verify.result != 'cancelled' &&
       needs.changes.outputs.e2e_firefox == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -247,7 +247,7 @@ jobs:
       needs.package-verify.result != 'cancelled' &&
       needs.changes.outputs.e2e_safari == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:
@@ -328,7 +328,7 @@ jobs:
       needs.package-verify.result != 'cancelled' &&
       needs.changes.outputs.e2e_website == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
       contents: read
     steps:

@@ -26,7 +26,19 @@ runs:
       env:
         PW_BROWSERS: ${{ inputs.browsers }}
         CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: "45000"
       run: |
+        run_retry() {
+          for attempt in 1 2; do
+            if timeout -k 10 150 "$@"; then
+              return 0
+            fi
+            if [ "$attempt" -eq 2 ]; then
+              return 1
+            fi
+            sleep 3
+          done
+        }
         TARGETS="$PW_BROWSERS"
         if [ "$TARGETS" = "all" ]; then
           TARGETS="chromium firefox webkit"
@@ -36,9 +48,9 @@ runs:
           BIN=$(node -e "process.stdout.write(require('playwright')[process.argv[1]].executablePath())" "$b")
           if [ "$CACHE_HIT" != "true" ] || [ ! -x "$BIN" ]; then
             if [ "$b" = "chromium" ]; then
-              npx playwright install --no-shell chromium
+              run_retry npx playwright install --no-shell chromium
             else
-              npx playwright install "$b"
+              run_retry npx playwright install "$b"
             fi
           fi
           if [ "$b" != "chromium" ]; then
@@ -48,5 +60,5 @@ runs:
           fi
         done
         if [ -n "$DEPS_TARGETS" ]; then
-          npx playwright install-deps $DEPS_TARGETS
+          run_retry npx playwright install-deps $DEPS_TARGETS
         fi
