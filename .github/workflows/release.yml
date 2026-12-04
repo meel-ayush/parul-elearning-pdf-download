@@ -48,7 +48,7 @@ jobs:
       tag: ${{ steps.calc.outputs.tag }}
       base_ref: ${{ steps.calc.outputs.base_ref }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -56,9 +56,10 @@ jobs:
             VERSION
             extensions
             scripts
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - id: calc
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,10 +70,10 @@ jobs:
         run: |
           git fetch --tags --force origin
           FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
-          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
 
           if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_MODE" != "nightly" ]; }; then
-            if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+            if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
               echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
               exit 1
             fi
@@ -142,10 +143,10 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -162,7 +163,7 @@ jobs:
           browsers: all
       - run: npm run test:e2e
       - run: npm run test:website
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: verified-zips
           path: |
@@ -178,7 +179,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           sparse-checkout: |
@@ -186,10 +187,11 @@ jobs:
             scripts
             extensions
             package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - uses: actions/download-artifact@v4
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
         with:
           name: verified-zips
           path: dist
@@ -246,7 +248,7 @@ jobs:
               --prerelease
           fi
 
-          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
           CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "nightly" "$TAG")
           for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
             gh release delete "$old_tag" --yes --cleanup-tag || true
@@ -270,13 +272,14 @@ jobs:
       name: production
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.plan.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - uses: actions/download-artifact@v4
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
         with:
           name: verified-zips
           path: dist
@@ -285,7 +288,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+          if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
             echo "Blocked: only $GITHUB_REPOSITORY_OWNER can publish stable releases (actor: $GITHUB_ACTOR)."
             exit 1
           fi
@@ -316,7 +319,7 @@ jobs:
             --generate-notes \
             --latest
 
-          RELEASES_JSON=$(gh release list --limit 50 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
           CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "stable" "$TAG")
           for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
             gh release delete "$old_tag" --yes --cleanup-tag || true

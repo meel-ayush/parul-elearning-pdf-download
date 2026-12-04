@@ -34,16 +34,17 @@ jobs:
       e2e_safari: ${{ steps.filter.outputs.e2e_safari }}
       e2e_website: ${{ steps.filter.outputs.e2e_website }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
           sparse-checkout: |
             scripts
             .github
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - id: filter
         env:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
@@ -59,7 +60,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -68,10 +69,13 @@ jobs:
             scripts
             tests
             docs
+            .github
             package.json
-      - uses: actions/setup-node@v4
+            package-lock.json
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - env:
           SCOPE_CHROME: ${{ needs.changes.outputs.chrome }}
           SCOPE_FIREFOX: ${{ needs.changes.outputs.firefox }}
@@ -102,7 +106,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
@@ -114,9 +118,11 @@ jobs:
             /docs/*.html
             /.github/**
             /package.json
-      - uses: actions/setup-node@v4
+            /package-lock.json
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - run: npm run test:unit
 
   package-verify:
@@ -132,7 +138,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -140,15 +146,16 @@ jobs:
             extensions
             scripts
             package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          package-manager-cache: false
       - env:
           TARGETS: ${{ needs.changes.outputs.packaging_targets }}
         run: |
           node scripts/build-zips.mjs --targets="$TARGETS"
           node scripts/verify-zips.mjs --targets="$TARGETS"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: extension-zips
           path: |
@@ -173,7 +180,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -182,7 +189,7 @@ jobs:
             package.json
             package-lock.json
             .github/actions
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -208,7 +215,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -217,7 +224,7 @@ jobs:
             package.json
             package-lock.json
             .github/actions
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -243,7 +250,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -252,7 +259,7 @@ jobs:
             package.json
             package-lock.json
             .github/actions
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"
@@ -278,13 +285,14 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
             extensions/safari
       - run: |
           TMP_XCODE=$(mktemp -d)
+          BUILD_DIR="${TMP_XCODE}/build"
           xcrun safari-web-extension-converter extensions/safari \
             --project-location "$TMP_XCODE" \
             --app-name "ParulPdfDownload" \
@@ -300,8 +308,11 @@ jobs:
             -project "$PROJ" \
             -scheme "$SCHEME" \
             -configuration Release \
+            CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
             CODE_SIGNING_ALLOWED=NO \
             build
+          test -d "${BUILD_DIR}/ParulPdfDownload.app"
+          test -d "${BUILD_DIR}/ParulPdfDownload Extension.appex" || test -d "${BUILD_DIR}/ParulPdfDownload.app/Contents/PlugIns/ParulPdfDownload Extension.appex"
 
   website-verify:
     needs: [changes, static-checks, unit-tests, package-verify]
@@ -320,7 +331,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -329,7 +340,7 @@ jobs:
             package.json
             package-lock.json
             .github/actions
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: "npm"

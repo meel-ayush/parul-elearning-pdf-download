@@ -53,8 +53,12 @@ const UNSAFE_JS_PATTERNS = [
   { re: /\bnew\s+Function\s*\(/, label: "new Function()" },
   { re: /\b(?:setTimeout|setInterval)\s*\(\s*["'`]/, label: "string-argument timer" },
   { re: /\bdocument\.write(?:ln)?\s*\(/, label: "document.write()" },
+  { re: /\bdocument\.execCommand\s*\(/, label: "deprecated document.execCommand()" },
   { re: /\.outerHTML\s*=/, label: "outerHTML assignment" },
   { re: /\.insertAdjacentHTML\s*\(/, label: "insertAdjacentHTML()" },
+  { re: /\bchrome\.extension\./, label: "deprecated MV2 chrome.extension API" },
+  { re: /\b__proto__\b/, label: "unsafe __proto__ reference" },
+  { re: /(?:window\.open\s*\(\s*|location(?:\.href)?\s*=\s*)["']javascript:/i, label: "javascript: navigation sink" },
   { re: /http:\/\/(?!127\.0\.0\.1|localhost)/i, label: "insecure http:// URL" },
   { re: /ws:\/\/(?!127\.0\.0\.1|localhost)/i, label: "insecure ws:// URL" },
 ];
@@ -274,6 +278,69 @@ export function validateReleaseMetadataParity(rootDir = ROOT) {
   }
 }
 
+export function validateWorkflowAndTooling(rootDir = ROOT) {
+  const version = readVersionFile(rootDir);
+
+  const pkgPath = path.join(rootDir, "package.json");
+  if (fs.existsSync(pkgPath)) {
+    const pkg = readJson(pkgPath);
+    assert.equal(pkg.version, version, `package.json version (${pkg.version}) != VERSION (${version})`);
+  }
+
+  const lockPath = path.join(rootDir, "package-lock.json");
+  if (fs.existsSync(lockPath)) {
+    const lock = readJson(lockPath);
+    assert.equal(lock.version, version, `package-lock.json version (${lock.version}) != VERSION (${version})`);
+    if (lock.packages && lock.packages[""]) {
+      assert.equal(lock.packages[""].version, version, `package-lock.json root package version != VERSION (${version})`);
+    }
+  }
+
+  const ghDir = path.join(rootDir, ".github");
+  if (fs.existsSync(ghDir)) {
+    for (const ymlFile of collectFiles(ghDir).filter(f => /\.ya?ml$/i.test(f))) {
+      const rel = path.relative(rootDir, ymlFile);
+      const raw = fs.readFileSync(ymlFile, "utf8");
+      assert.ok(!/\t/.test(raw), `Tab indentation disallowed in ${rel}`);
+      assert.ok(
+        !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(raw),
+        `Deprecated Node 20 GitHub Action tag in ${rel}`
+      );
+
+      const lines = raw.split(/\r?\n/);
+      let runBlockIndent = null;
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        if (!line.trim()) continue;
+        const indent = line.match(/^ */)[0].length;
+        if (runBlockIndent !== null) {
+          if (indent <= runBlockIndent) {
+            runBlockIndent = null;
+          } else {
+            assert.ok(
+              !/\$\{\{\s*(?:inputs|github\.event|needs|steps)\./.test(line),
+              `Unsafe expression interpolation inside run block at ${rel}:${i + 1}; pass via env:`
+            );
+            continue;
+          }
+        }
+        const singleRun = line.match(/^(\s*)(?:-\s+)?run:\s*(.+)$/);
+        if (singleRun) {
+          const val = singleRun[2].trim();
+          if (val === "|" || val === "|-" || val === ">" || val === ">-") {
+            runBlockIndent = singleRun[1].length;
+          } else {
+            assert.ok(
+              !/\$\{\{\s*(?:inputs|github\.event|needs|steps)\./.test(val),
+              `Unsafe inline expression inside run command at ${rel}:${i + 1}; pass via env:`
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
 function validateRepoScriptsSyntax() {
   for (const dir of ["scripts", "tests"]) {
     const absDir = path.join(ROOT, dir);
@@ -282,6 +349,7 @@ function validateRepoScriptsSyntax() {
       checkJsSyntax(file);
     }
   }
+  validateWorkflowAndTooling(ROOT);
 }
 
 function validateDocsAndBookmarklets() {

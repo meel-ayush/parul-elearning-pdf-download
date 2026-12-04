@@ -16,15 +16,16 @@ runs:
 
     - name: Cache Playwright Browsers
       id: pw-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
-        key: v3-pw-${{ inputs.browsers }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+        key: v4-pw-${{ inputs.browsers }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
 
     - name: Ensure Playwright Browser binaries and OS dependencies
       shell: bash
       env:
         PW_BROWSERS: ${{ inputs.browsers }}
+        CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
       run: |
         TARGETS="$PW_BROWSERS"
         if [ "$TARGETS" = "all" ]; then
@@ -32,7 +33,7 @@ runs:
         fi
         for b in $TARGETS; do
           BIN=$(node -e "process.stdout.write(require('playwright')[process.argv[1]].executablePath())" "$b")
-          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ] || [ ! -x "$BIN" ]; then
+          if [ "$CACHE_HIT" != "true" ] || [ ! -x "$BIN" ]; then
             if [ "$b" = "chromium" ]; then
               npx playwright install --no-shell chromium
             else

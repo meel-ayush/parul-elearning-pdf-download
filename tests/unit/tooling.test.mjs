@@ -6,7 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
 import { classifyChangedFiles } from "../../scripts/changes.mjs";
-import { validateExtensionTarget, validateReleaseMetadataParity } from "../../scripts/lint.mjs";
+import { validateExtensionTarget, validateReleaseMetadataParity, validateWorkflowAndTooling } from "../../scripts/lint.mjs";
 import {
   bumpSemVer,
   compareSemVer,
@@ -328,10 +328,25 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_website: false,
   });
 
+  assert.deepEqual(classifyChangedFiles([".github/workflows/release.yml"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: true,
+    packaging_targets: "chrome,firefox,safari",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    e2e_website: false,
+  });
   assert.equal(classifyChangedFiles(["scripts/build-zips.mjs"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles(["VERSION"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles(["scripts/config.mjs"]).packaging_targets, "chrome,firefox,safari");
-  assert.equal(classifyChangedFiles([".github/workflows/release.yml"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).e2e_chrome, true);
   assert.equal(classifyChangedFiles([".github/actions/setup-playwright/action.yml"]).e2e_firefox, true);
   assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
 });
@@ -376,12 +391,15 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
     assert.match(blockMatch[0], /needs\.package-verify\.result\s*!=\s*'failure'/);
   }
 
+  validateWorkflowAndTooling(ROOT);
+
   assert.match(ciYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseYml, /github\.ref\s*==\s*'refs\/heads\/main'/);
-  assert.match(releaseYml, /GITHUB_ACTOR"\s*!=\s*"\$GITHUB_REPOSITORY_OWNER"/);
+  assert.match(releaseYml, /\$\{GITHUB_ACTOR,,\}"\s*!=\s*"\$\{GITHUB_REPOSITORY_OWNER,,\}"/);
   assert.match(releaseYml, /environment:\s*\r?\n\s*name:\s*production/);
   assert.match(actionYml, /--no-shell/);
+  assert.match(ciYml, /CONFIGURATION_BUILD_DIR="\$BUILD_DIR"/);
 });
 
 test("lint validates browser compatibility matrix, unsafe code patterns, and metadata parity", () => {
@@ -450,6 +468,10 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       { target: "chrome", file: "content.js", append: "\neval('1+1');\n", re: /eval\(\)/ },
       { target: "chrome", file: "content.js", append: "\nnew Function('return 1')();\n", re: /new Function\(\)/ },
       { target: "chrome", file: "content.js", append: "\nel.outerHTML = 'x';\n", re: /outerHTML assignment/ },
+      { target: "chrome", file: "content.js", append: "\ndocument.execCommand('copy');\n", re: /document\.execCommand/ },
+      { target: "chrome", file: "content.js", append: "\nchrome.extension.getURL('a');\n", re: /chrome\.extension API/ },
+      { target: "chrome", file: "content.js", append: "\nconst o = {}; o.__proto__ = null;\n", re: /__proto__/ },
+      { target: "chrome", file: "content.js", append: '\nlocation.href = "javascript:alert(1)";\n', re: /javascript: navigation sink/ },
       { target: "chrome", file: "content.js", append: '\nconst u = "http://evil.example.com/a.pdf";\n', re: /insecure http:\/\/ URL/ },
       { target: "chrome", file: "service-worker.js", append: "\nwindow.foo = 1;\n", re: /unavailable in MV3 background/ },
       { target: "chrome", file: "service-worker.js", append: "\nconst x = new XMLHttpRequest();\n", re: /XMLHttpRequest unavailable in MV3 background/ },
@@ -485,6 +507,25 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     mutatedBytes[mutatedBytes.length - 1] ^= 0x01;
     fs.writeFileSync(safariIcon48, mutatedBytes);
     assert.throws(() => validateReleaseMetadataParity(tmp), /icon 48px drifted/);
+
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    fs.mkdirSync(path.join(tmp, ".github/workflows"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n");
+    validateWorkflowAndTooling(tmp);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v4\n");
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Deprecated Node 20 GitHub Action/);
+
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "steps:\n  - run: |\n      echo ${{ inputs.bad }}\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "9.9.9" }));
+    assert.throws(() => validateWorkflowAndTooling(tmp), /package\.json version/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

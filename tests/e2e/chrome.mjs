@@ -45,7 +45,7 @@ async function main() {
     page.on("pageerror", err => pageErrors.push(err.message));
 
     await page.goto("https://edorer.com/", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.locator("#parul-pdf-helper-root").count(), 0, "HUD must not inject outside portal origin");
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms", { waitUntil: "domcontentloaded" });

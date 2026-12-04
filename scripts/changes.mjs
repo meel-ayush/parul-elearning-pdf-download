@@ -32,8 +32,9 @@ export function classifyChangedFiles(files) {
   const e2eAnyTests = e2eHelpers || TARGETS.some(t => perTargetE2eTests[t]);
   const websiteTests = matches([/^tests\/website\//]);
   const pkg = matches([/^package(-lock)?\.json$/, /^\.gitattributes$/]);
-  const workflows = matches([/^\.github\/(workflows\/(ci|release)\.yml|actions\/)/]);
-  const sharedTooling = pkg || workflows || changesScript || releaseScripts;
+  const ciWorkflows = matches([/^\.github\/(workflows\/ci\.yml|actions\/)/]);
+  const releaseWorkflow = matches([/^\.github\/workflows\/release\.yml$/]);
+  const sharedTooling = pkg || ciWorkflows || changesScript || releaseScripts;
 
   const out = {};
   for (const t of TARGETS) {
@@ -42,9 +43,9 @@ export function classifyChangedFiles(files) {
   out.extensions_any = extensionsAny || sharedTooling;
   out.parity = extensionsAny || lintScript || sharedTooling;
   out.website = website || lintScript || sharedTooling;
-  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || unitTests || e2eAnyTests || websiteTests || sharedTooling;
-  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || unitTests || sharedTooling;
-  out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || sharedTooling).join(",");
+  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || unitTests || e2eAnyTests || websiteTests || sharedTooling;
+  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || unitTests || sharedTooling;
+  out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseWorkflow || sharedTooling).join(",");
   for (const t of TARGETS) {
     out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || sharedTooling;
   }

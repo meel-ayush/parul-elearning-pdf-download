@@ -118,7 +118,7 @@ async function main() {
     page.on("pageerror", err => pageErrors.push(err.message));
 
     await page.goto("https://edorer.com/", { waitUntil: "domcontentloaded" });
-    await page.waitForTimeout(300);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await page.locator("#parul-pdf-helper-root").count(), 0, "Firefox HUD must not inject outside portal origin");
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms", { waitUntil: "domcontentloaded" });
@@ -127,16 +127,23 @@ async function main() {
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c1/student", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
     assert.equal(await page.evaluate(() => document.getElementById("parul-pdf-helper-root")?.shadowRoot), null);
-    await page.waitForTimeout(800);
+    await page.locator("#viewer-area iframe").waitFor({ state: "attached", timeout: 5000 });
 
-    await page.mouse.click(1280 - 42, 720 - 42);
-    for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
-
-    const openedUrl = await triggerAndCaptureTabUrl(
-      context,
-      () => page.keyboard.press("Enter"),
-      "Signature=abc%2Bdef%3D"
-    );
+    const openedUrl = await waitUntil(async () => {
+      await page.mouse.click(1280 - 42, 720 - 42);
+      for (let i = 0; i < 4; i++) await page.keyboard.press("Shift+Tab");
+      try {
+        return await triggerAndCaptureTabUrl(
+          context,
+          () => page.keyboard.press("Enter"),
+          "Signature=abc%2Bdef%3D",
+          1500
+        );
+      } catch {
+        await page.keyboard.press("Escape").catch(() => {});
+        return "";
+      }
+    }, "Firefox Open in Tab did not open signed URL", 10000);
     assert.ok(openedUrl.includes("Signature=abc%2Bdef%3D"), `Firefox Open in Tab lost signed URL: ${openedUrl}`);
 
     await page.bringToFront();
