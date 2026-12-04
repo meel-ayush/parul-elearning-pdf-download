@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -102,18 +103,25 @@ export function computeRetentionCleanup(releases, publishedMode, publishedTag) {
   };
 }
 
+function readReleasesArg(raw) {
+  if (raw === "-") {
+    return JSON.parse(fs.readFileSync(0, "utf8") || "[]");
+  }
+  return JSON.parse(raw || "[]");
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
   const mode = process.argv[2] || "retention";
   if (mode === "next-pre") {
-    const releases = JSON.parse(process.argv[3] || "[]");
+    const releases = readReleasesArg(process.argv[3]);
     const fallback = process.argv[4] || "1.0.0";
     process.stdout.write(JSON.stringify(computeNextPreReleaseVersion(releases, fallback)));
   } else if (mode === "resolve-stable") {
-    const releases = JSON.parse(process.argv[3] || "[]");
+    const releases = readReleasesArg(process.argv[3]);
     const fileVer = process.argv[4] || "1.0.0";
     process.stdout.write(JSON.stringify(resolveStableReleaseTarget(releases, fileVer)));
   } else if (mode === "cleanup") {
-    const releases = JSON.parse(process.argv[3] || "[]");
+    const releases = readReleasesArg(process.argv[3]);
     const publishedMode = process.argv[4];
     const publishedTag = process.argv[5];
     process.stdout.write(JSON.stringify(computeRetentionCleanup(releases, publishedMode, publishedTag)));

@@ -101,13 +101,13 @@ async function assertResponsiveHealth(page, label) {
 
     const describeEl = el => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className ? "." + String(el.className).trim().split(/\s+/).join(".") : ""}`;
 
-    for (const el of document.querySelectorAll("h1,h2,h3,p,li,a,button,code,.device-card,.card,.step-card,.code-box,.tab-btn,.method-card,.upi-box")) {
+    for (const el of document.querySelectorAll("h1,h2,h3,h4,h5,p,li,a,button,code,video,.device-card,.download-card,.decision-card,.icloud-install-card,.script-box-card,.code-preview,.step-card,.upkeep-card,.creator-card,.policy-card,.toggle-btn,.nav-btn,.pill-btn,.tip-card,.alert-banner,.permission-callout")) {
       if (!isVisible(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.left < -2 || r.right > vw + 2) {
         clipped.push({ el: describeEl(el), left: Math.round(r.left), right: Math.round(r.right), vw });
       }
-      if (el.tagName === "BUTTON" || el.classList.contains("btn") || el.classList.contains("tab-btn")) {
+      if (el.tagName === "BUTTON" || el.classList.contains("btn") || el.classList.contains("toggle-btn")) {
         if (r.width < 28 || r.height < 28) {
           tinyControls.push({ el: describeEl(el), w: Math.round(r.width), h: Math.round(r.height) });
         }
@@ -124,7 +124,7 @@ async function assertResponsiveHealth(page, label) {
       }
     }
 
-    for (const selector of [".device-card", ".tab-btn", ".method-card"]) {
+    for (const selector of [".device-card", ".download-card", ".decision-card", ".toggle-btn", ".nav-btn", ".pill-btn"]) {
       const group = [...document.querySelectorAll(selector)].filter(isVisible).map(el => ({
         el: describeEl(el),
         rect: el.getBoundingClientRect(),
@@ -298,6 +298,11 @@ async function main() {
             consoleErrors.push(msg.text());
           }
         };
+        const onRequestFailed = req => {
+          if (req.url().startsWith(baseUrl) && !(req.resourceType() === "media" && req.failure()?.errorText === "net::ERR_ABORTED")) {
+            localFailures.push(`REQUEST_FAILED ${req.url()} (${req.failure()?.errorText || "unknown"})`);
+          }
+        };
         const onResponse = res => {
           if (res.url().startsWith(baseUrl) && res.status() >= 400) {
             localFailures.push(`${res.status()} ${res.url()}`);
@@ -306,6 +311,7 @@ async function main() {
 
         page.on("pageerror", onPageError);
         page.on("console", onConsole);
+        page.on("requestfailed", onRequestFailed);
         page.on("response", onResponse);
 
         try {
@@ -313,6 +319,12 @@ async function main() {
           assert.ok(resp && resp.status() === 200, `${file} (${vp.name}): unexpected status ${resp?.status()}`);
 
           const audit = await assertResponsiveHealth(page, `${file} (${vp.name})`);
+
+          const iconHref = await page.locator('link[rel="icon"]').getAttribute("href");
+          if (iconHref && vp.name === "desktop-1440") {
+            const iconResp = await context.request.head(`${baseUrl}/${iconHref.replace(/^\/+/, "")}`);
+            assert.equal(iconResp.status(), 200, `${file}: missing favicon ${iconHref}`);
+          }
 
           if (file === "index.html") {
             gridMetrics[vp.name] = await page.evaluate(() =>
@@ -339,6 +351,7 @@ async function main() {
         } finally {
           page.off("pageerror", onPageError);
           page.off("console", onConsole);
+          page.off("requestfailed", onRequestFailed);
           page.off("response", onResponse);
         }
       }
@@ -353,7 +366,7 @@ async function main() {
       "index.html: narrow mobile cards should stack vertically"
     );
 
-    for (const interactiveVp of VIEWPORTS.filter(v => v.name === "desktop-1440" || v.name === "narrow-320")) {
+    for (const interactiveVp of VIEWPORTS.filter(v => v.name === "desktop-1440" || v.name === "tablet-640" || v.name === "narrow-320")) {
       await page.setViewportSize({ width: interactiveVp.width, height: interactiveVp.height });
       await exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, interactiveVp.width >= 960);
     }

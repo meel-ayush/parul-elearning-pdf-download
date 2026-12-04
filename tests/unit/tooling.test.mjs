@@ -49,10 +49,24 @@ test("zip builder produces deterministic archives and rejects corruption or trav
   assert.throws(() => readAndVerifyZip(Buffer.concat([zip1, Buffer.from([0x00])])));
   assert.throws(() => createDeterministicZip([{ name: "../escape.txt", data: Buffer.from("x") }]));
   assert.throws(() => createDeterministicZip([{ name: "sub/../escape.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "./dot.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "a//b.txt", data: Buffer.from("x") }]));
+  assert.throws(() => createDeterministicZip([{ name: "trailing/", data: Buffer.from("x") }]));
   assert.throws(() => createDeterministicZip([{ name: "C:/abs.txt", data: Buffer.from("x") }]));
   assert.throws(() => createDeterministicZip([{ name: "/abs.txt", data: Buffer.from("x") }]));
   const doubleDotZip = createDeterministicZip([{ name: "foo..bar.js", data: Buffer.from("ok") }]);
   assert.equal(readAndVerifyZip(doubleDotZip).get("foo..bar.js").toString("utf8"), "ok");
+
+  const polyglotZip = createDeterministicZip([{ name: "safe.txt", data: Buffer.from("hello") }]);
+  const tamperedPolyglot = Buffer.from(polyglotZip);
+  const localIdx = tamperedPolyglot.indexOf("safe.txt");
+  tamperedPolyglot.write("evil.txt", localIdx, "utf8");
+  assert.throws(() => readAndVerifyZip(tamperedPolyglot), /Local filename mismatch/);
+
+  const badDiskZip = Buffer.from(polyglotZip);
+  badDiskZip.writeUInt16LE(1, badDiskZip.length - 18);
+  assert.throws(() => readAndVerifyZip(badDiskZip), /multi-disk/);
+
   assert.throws(() =>
     createDeterministicZip([
       { name: "dup.txt", data: Buffer.from("1") },
@@ -60,6 +74,7 @@ test("zip builder produces deterministic archives and rejects corruption or trav
     ])
   );
   assert.throws(() => readAndVerifyZip(Buffer.from("not a zip")));
+  assert.throws(() => readAndVerifyZip(Buffer.alloc(10)));
 
   assert.deepEqual(parsePackagerArgs([]), { targets: ALL_TARGETS, versionOverride: null });
   assert.deepEqual(parsePackagerArgs(["--targets=firefox,chrome,chrome"]), {
@@ -155,6 +170,22 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     }
   );
 
+  const releaseCliOut = JSON.parse(
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "resolve-stable", "-", "1.2.0"], {
+      input: JSON.stringify(running),
+      encoding: "utf8",
+    })
+  );
+  assert.deepEqual(releaseCliOut, { targetVersion: "1.2.0", targetTag: "v1.2.0", baseTag: "v1.0.0" });
+
+  const preCliOut = JSON.parse(
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "next-pre", "-", "1.0.0"], {
+      input: JSON.stringify(running),
+      encoding: "utf8",
+    })
+  );
+  assert.deepEqual(preCliOut, { baseStableTag: "v1.0.0", nextVersion: "1.0.1", preTag: "v1.0.1-pre" });
+
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-ver-"));
   try {
     fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
@@ -179,6 +210,23 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
 });
 
 test("selective CI classifier isolates docs, browser targets, helpers, scripts, and tooling", () => {
+  assert.deepEqual(classifyChangedFiles([]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: false,
+    unit: false,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    safari_xcode: false,
+    e2e_website: false,
+  });
+
   assert.deepEqual(classifyChangedFiles(["README.md", "screenshots/a.png"]), {
     chrome: false,
     firefox: false,
@@ -192,6 +240,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -208,6 +257,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: true,
   });
 
@@ -224,6 +274,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: true,
+    safari_xcode: true,
     e2e_website: false,
   });
 
@@ -240,6 +291,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: true,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -256,6 +308,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: true,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -272,6 +325,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: true,
     e2e_firefox: true,
     e2e_safari: true,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -288,6 +342,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: true,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -304,6 +359,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: true,
   });
 
@@ -320,6 +376,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
 
@@ -336,12 +393,47 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
+    e2e_website: false,
+  });
+  assert.deepEqual(classifyChangedFiles(["scripts/release.mjs"]), {
+    chrome: true,
+    firefox: true,
+    safari: true,
+    extensions_any: true,
+    parity: true,
+    website: false,
+    scripts: true,
+    unit: true,
+    packaging_targets: "chrome,firefox,safari",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
   assert.equal(classifyChangedFiles(["scripts/build-zips.mjs"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles(["VERSION"]).packaging_targets, "chrome,firefox,safari");
-  assert.equal(classifyChangedFiles(["scripts/config.mjs"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles(["VERSION"]).e2e_chrome, false);
+  assert.equal(classifyChangedFiles(["scripts/config.mjs"]).safari_xcode, false);
+  assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).safari_xcode, true);
   assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).e2e_chrome, true);
+  assert.deepEqual(classifyChangedFiles(["extensions/chrome/content.js", "docs/ios.html"]), {
+    chrome: true,
+    firefox: false,
+    safari: false,
+    extensions_any: true,
+    parity: true,
+    website: true,
+    scripts: false,
+    unit: true,
+    packaging_targets: "chrome",
+    e2e_chrome: true,
+    e2e_firefox: false,
+    e2e_safari: false,
+    safari_xcode: false,
+    e2e_website: true,
+  });
   assert.deepEqual(classifyChangedFiles([".github/actions/setup-playwright/action.yml"]), {
     chrome: false,
     firefox: false,
@@ -355,6 +447,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: true,
     e2e_firefox: true,
     e2e_safari: true,
+    safari_xcode: false,
     e2e_website: true,
   });
   assert.deepEqual(classifyChangedFiles([".github/workflows/pr-guard.yml", ".github/CODEOWNERS"]), {
@@ -370,9 +463,39 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_chrome: false,
     e2e_firefox: false,
     e2e_safari: false,
+    safari_xcode: false,
     e2e_website: false,
   });
+  assert.equal(classifyChangedFiles([".gitattributes"]).safari_xcode, true);
   assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
+
+  const tmpGit = fs.mkdtempSync(path.join(os.tmpdir(), "parul-git-changes-"));
+  try {
+    execFileSync("git", ["init"], { cwd: tmpGit, stdio: "pipe" });
+    execFileSync("git", ["config", "user.email", "ci@example.com"], { cwd: tmpGit, stdio: "pipe" });
+    execFileSync("git", ["config", "user.name", "CI"], { cwd: tmpGit, stdio: "pipe" });
+    fs.mkdirSync(path.join(tmpGit, "docs"), { recursive: true });
+    fs.writeFileSync(path.join(tmpGit, "README.md"), "v1\n");
+    execFileSync("git", ["add", "."], { cwd: tmpGit, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmpGit, stdio: "pipe" });
+    const c1 = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpGit, encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(tmpGit, "docs/index.html"), "<h1>hi</h1>\n");
+    execFileSync("git", ["add", "."], { cwd: tmpGit, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "docs change"], { cwd: tmpGit, stdio: "pipe" });
+
+    const ghOut = path.join(tmpGit, "gh_output.txt");
+    execFileSync(process.execPath, [path.join(ROOT, "scripts/changes.mjs")], {
+      cwd: tmpGit,
+      env: { ...process.env, GITHUB_EVENT_NAME: "push", GITHUB_BEFORE_SHA: c1, GITHUB_OUTPUT: ghOut },
+      stdio: "pipe",
+    });
+    const outText = fs.readFileSync(ghOut, "utf8");
+    assert.match(outText, /^website=true$/m);
+    assert.match(outText, /^e2e_website=true$/m);
+    assert.match(outText, /^e2e_chrome=false$/m);
+  } finally {
+    fs.rmSync(tmpGit, { recursive: true, force: true });
+  }
 });
 
 test("CI and Release workflows keep valid change outputs, status gates, and owner protections", () => {
@@ -430,9 +553,11 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(prGuardYml, /^permissions:\s*\{\s*\}/m);
   assert.doesNotMatch(prGuardYml, /actions\/checkout/);
   assert.match(prGuardYml, /gh api --paginate/);
+  assert.match(prGuardYml, /readFileSync\(0,\s*"utf8"\)/);
   assert.match(prGuardYml, /previous_filename/);
   assert.match(prGuardYml, /gh pr close/);
   assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
+  assert.match(releaseYml, /refs\/tags\/\$\{TARGET_TAG\}\^\{commit\}/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
@@ -489,6 +614,10 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       { target: "chrome", mutate: m => { m.content_security_policy = { extension_pages: "script-src 'self' 'unsafe-eval'" }; }, re: /unsafe CSP directive/ },
       { target: "chrome", mutate: m => { m.host_permissions.push("<all_urls>"); }, re: /overly broad host_permission/ },
       { target: "chrome", mutate: m => { m.host_permissions.push("https://*.com/*"); }, re: /overly broad host_permission/ },
+      { target: "chrome", mutate: m => { m.host_permissions.push("https://*.co.uk/*"); }, re: /overly broad host_permission/ },
+      { target: "chrome", mutate: m => { m.host_permissions.push("https://u:p@elearning.paruluniversity.ac.in/*"); }, re: /invalid host_permission/ },
+      { target: "chrome", mutate: m => { m.icons["16"] = "../secret.png"; }, re: /path traversal/ },
+      { target: "chrome", mutate: m => { m.content_security_policy = []; }, re: /must be an object/ },
       { target: "firefox", mutate: m => { m.host_permissions.push("http://elearning.paruluniversity.ac.in/*"); }, re: /must use https:\/\// },
     ];
 
@@ -511,6 +640,7 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       { target: "chrome", file: "content.js", append: "\nconst o = {}; o.__proto__ = null;\n", re: /__proto__/ },
       { target: "chrome", file: "content.js", append: '\nlocation.href = "javascript:alert(1)";\n', re: /javascript: navigation sink/ },
       { target: "chrome", file: "content.js", append: '\nconst u = "http://evil.example.com/a.pdf";\n', re: /insecure http:\/\/ URL/ },
+      { target: "chrome", file: "content.js", append: '\nconst payload = "x"; document.body.innerHTML = payload;\n', re: /Dynamic innerHTML/ },
       { target: "chrome", file: "service-worker.js", append: "\nwindow.foo = 1;\n", re: /unavailable in MV3 background/ },
       { target: "chrome", file: "service-worker.js", append: "\nconst x = new XMLHttpRequest();\n", re: /XMLHttpRequest unavailable in MV3 background/ },
       { target: "safari", file: "content.js", append: "\nchrome.downloads.download({});\n", re: /Undeclared downloads API/ },
@@ -572,6 +702,12 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe inline expression/);
+
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
     fs.writeFileSync(path.join(tmp, "VERSION"), "1.1.0\n");
     validateReleaseMetadataParity(tmp);
@@ -608,6 +744,14 @@ test("packager and lint CLIs reject tampering and unknown flags", () => {
     );
 
     fs.writeFileSync(chromeZipPath, origZip);
+    const sumsFile = path.join(tmpDist, "SHA256SUMS.txt");
+    const sumsRaw = fs.readFileSync(sumsFile, "utf8");
+    fs.writeFileSync(sumsFile, sumsRaw + sumsRaw);
+    assert.throws(() =>
+      execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome"], { env, stdio: "pipe" })
+    );
+    fs.writeFileSync(sumsFile, sumsRaw);
+
     fs.writeFileSync(path.join(tmpDist, "extra-unindexed.zip"), origZip);
     assert.throws(() =>
       execFileSync(process.execPath, [path.join(ROOT, "scripts/verify-zips.mjs"), "--targets=chrome"], { env, stdio: "pipe" })

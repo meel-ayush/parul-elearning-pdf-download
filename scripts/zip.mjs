@@ -33,13 +33,22 @@ export function createDeterministicZip(entries) {
     data: entry.data,
   }));
   const sorted = normalized.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (sorted.length > 0xffff) {
+    throw new Error(`Archive entry count exceeds ZIP limit: ${sorted.length}`);
+  }
   const seen = new Set();
   const localParts = [];
   const centralParts = [];
   let offset = 0;
 
   for (const entry of sorted) {
-    if (!entry.name || entry.name.startsWith("/") || /^[A-Za-z]:/.test(entry.name) || entry.name.split("/").includes("..")) {
+    const segments = entry.name.split("/");
+    if (
+      !entry.name ||
+      entry.name.startsWith("/") ||
+      /^[A-Za-z]:/.test(entry.name) ||
+      segments.some(seg => seg === "" || seg === "." || seg === "..")
+    ) {
       throw new Error(`Invalid archive entry name: ${entry.name}`);
     }
     if (seen.has(entry.name)) {
@@ -111,6 +120,9 @@ export function createDeterministicZip(entries) {
 }
 
 export function readAndVerifyZip(zipBuf) {
+  if (!Buffer.isBuffer(zipBuf) || zipBuf.length < 22) {
+    throw new Error("Invalid ZIP: buffer too short");
+  }
   let eocdOffset = -1;
   const minOffset = Math.max(0, zipBuf.length - 65557);
   for (let i = zipBuf.length - 22; i >= minOffset; i--) {
@@ -147,6 +159,7 @@ export function readAndVerifyZip(zipBuf) {
     if (ptr + 46 > centralOffset + centralSize || zipBuf.readUInt32LE(ptr) !== 0x02014b50) {
       throw new Error(`Invalid central directory header at ${ptr}`);
     }
+    const gpFlag = zipBuf.readUInt16LE(ptr + 8);
     const method = zipBuf.readUInt16LE(ptr + 10);
     const expectedCrc = zipBuf.readUInt32LE(ptr + 16);
     const compressedSize = zipBuf.readUInt32LE(ptr + 20);
@@ -155,13 +168,17 @@ export function readAndVerifyZip(zipBuf) {
     const extraLen = zipBuf.readUInt16LE(ptr + 30);
     const commentLen = zipBuf.readUInt16LE(ptr + 32);
     const localOffset = zipBuf.readUInt32LE(ptr + 42);
+    if (gpFlag & 0x0009) {
+      throw new Error(`Unsupported ZIP general purpose flags ${gpFlag}`);
+    }
     if (ptr + 46 + nameLen + extraLen + commentLen > centralOffset + centralSize) {
       throw new Error(`Central directory entry truncated at ${ptr}`);
     }
     const name = zipBuf.subarray(ptr + 46, ptr + 46 + nameLen).toString("utf8");
     ptr += 46 + nameLen + extraLen + commentLen;
 
-    if (!name || name.startsWith("/") || name.includes("\\") || name.split("/").includes("..")) {
+    const segments = name.split("/");
+    if (!name || name.startsWith("/") || name.includes("\\") || segments.some(seg => seg === "" || seg === "." || seg === "..")) {
       throw new Error(`Unsafe ZIP entry path: ${name}`);
     }
     if (files.has(name)) {
@@ -170,10 +187,26 @@ export function readAndVerifyZip(zipBuf) {
     if (localOffset + 30 > centralOffset || zipBuf.readUInt32LE(localOffset) !== 0x04034b50) {
       throw new Error(`Invalid local header for ${name}`);
     }
+    const localMethod = zipBuf.readUInt16LE(localOffset + 8);
+    const localCrc = zipBuf.readUInt32LE(localOffset + 14);
+    const localCompressedSize = zipBuf.readUInt32LE(localOffset + 18);
+    const localUncompressedSize = zipBuf.readUInt32LE(localOffset + 22);
     const localNameLen = zipBuf.readUInt16LE(localOffset + 26);
     const localExtraLen = zipBuf.readUInt16LE(localOffset + 28);
-    if (localNameLen !== nameLen) {
+    if (localNameLen !== nameLen || localOffset + 30 + localNameLen > centralOffset) {
       throw new Error(`Local filename length mismatch for ${name}`);
+    }
+    const localName = zipBuf.subarray(localOffset + 30, localOffset + 30 + localNameLen).toString("utf8");
+    if (localName !== name) {
+      throw new Error(`Local filename mismatch for ${name}: ${localName}`);
+    }
+    if (
+      localMethod !== method ||
+      localCrc !== expectedCrc ||
+      localCompressedSize !== compressedSize ||
+      localUncompressedSize !== uncompressedSize
+    ) {
+      throw new Error(`Local header metadata mismatch for ${name}`);
     }
     const dataStart = localOffset + 30 + localNameLen + localExtraLen;
     if (dataStart + compressedSize > centralOffset) {

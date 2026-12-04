@@ -19,7 +19,7 @@ runs:
       uses: actions/cache@v6
       with:
         path: ~/.cache/ms-playwright
-        key: v4-pw-${{ inputs.browsers }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+        key: v5-pw-${{ inputs.browsers }}-${{ env.ImageOS || runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
 
     - name: Ensure Playwright Browser binaries and OS dependencies
       shell: bash

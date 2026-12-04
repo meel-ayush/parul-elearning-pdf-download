@@ -253,6 +253,7 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
       "Lecture Slides.pdf"
     );
     assert.equal(content.computeCleanFilename("", "", ""), "Document.pdf");
+    assert.equal(content.computeCleanFilename('Data: "Structs"?', "Intro*Notes|1", "fallback"), "Data Structs - Intro Notes 1.pdf");
   }
 });
 
@@ -263,6 +264,7 @@ test("isPortalSender validates extension ID and portal origin across Chrome and 
 
     assert.equal(isPortalSender({ id: "test-extension-id", origin: "https://elearning.paruluniversity.ac.in" }), true);
     assert.equal(isPortalSender({ id: "test-extension-id", url: "https://elearning.paruluniversity.ac.in/classrooms/1/student" }), true);
+    assert.equal(isPortalSender({ id: "test-extension-id", url: "HTTPS://ELEARNING.PARULUNIVERSITY.AC.IN/classrooms/1/student" }), true);
     assert.equal(isPortalSender({ id: "test-extension-id", tab: { url: "https://elearning.paruluniversity.ac.in/" } }), true);
     assert.equal(isPortalSender({ id: "test-extension-id", tab: { id: 1 } }), true);
 

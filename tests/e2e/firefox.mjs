@@ -46,6 +46,21 @@ async function connectRdpWithRetry(port, timeoutMs = 10000) {
 async function installFirefoxAddon(port, addonPath) {
   const sock = await connectRdpWithRetry(port);
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        sock.destroy();
+        reject(new Error(`Timed out installing Firefox temporary add-on via RDP port ${port}`));
+      }
+    }, 15000);
+    const finish = (fn, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.end();
+      fn(val);
+    };
     let buf = Buffer.alloc(0);
     const send = obj => {
       const raw = Buffer.from(JSON.stringify(obj), "utf8");
@@ -67,17 +82,15 @@ async function installFirefoxAddon(port, addonPath) {
         } else if (msg.addonsActor) {
           send({ to: msg.addonsActor, type: "installTemporaryAddon", addonPath });
         } else if (msg.addon) {
-          sock.end();
-          resolve(msg.addon);
+          finish(resolve, msg.addon);
           return;
         } else if (msg.error) {
-          sock.end();
-          reject(new Error(`${msg.error}: ${msg.message || ""}`));
+          finish(reject, new Error(`${msg.error}: ${msg.message || ""}`));
           return;
         }
       }
     });
-    sock.once("error", reject);
+    sock.once("error", err => finish(reject, err));
   });
 }
 
@@ -175,6 +188,18 @@ async function main() {
     await openTabViaPanel(context, page, "Signature=xyz");
 
     await page.bringToFront();
+    const pagesBeforePerfDownload = context.pages().length;
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const perfSavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Lab Manual") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c2/perf download did not write Lab Manual PDF to disk", 8000);
+    assert.equal(context.pages().length, pagesBeforePerfDownload, "Firefox c2/perf Download must not open an extra tab");
+    assert.ok(fs.readFileSync(perfSavedPdf).equals(SAMPLE_PDF), "Firefox c2/perf downloaded PDF bytes mismatch");
+
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
     await openTabViaPanel(context, page, "Signature=emb1");

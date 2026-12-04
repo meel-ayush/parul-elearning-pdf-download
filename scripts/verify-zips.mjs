@@ -13,20 +13,16 @@ const resolvedVersion = versionOverride || readVersionFile(ROOT);
 
 const sumsPath = path.join(DIST, "SHA256SUMS.txt");
 assert.ok(fs.existsSync(sumsPath), "Missing dist/SHA256SUMS.txt");
-const sumsMap = new Map(
-  fs
-    .readFileSync(sumsPath, "utf8")
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map(line => {
-      const match = line.trim().match(/^([0-9a-f]{64})\s+([^\s]+)$/i);
-      assert.ok(match, `Malformed checksum line: ${line}`);
-      return [match[2], match[1].toLowerCase()];
-    })
-);
+const sumsMap = new Map();
+for (const line of fs.readFileSync(sumsPath, "utf8").trim().split(/\r?\n/).filter(Boolean)) {
+  const match = line.trim().match(/^([0-9a-f]{64})\s+([^\s]+)$/i);
+  assert.ok(match, `Malformed checksum line: ${line}`);
+  assert.ok(!sumsMap.has(match[2]), `Duplicate checksum entry: ${match[2]}`);
+  sumsMap.set(match[2], match[1].toLowerCase());
+}
 
 const distZips = fs.readdirSync(DIST).filter(name => name.endsWith(".zip"));
+assert.ok(distZips.length > 0, "No ZIP archives present in dist/");
 for (const dz of distZips) {
   assert.ok(sumsMap.has(dz), `Unindexed archive in dist/: ${dz}`);
 }

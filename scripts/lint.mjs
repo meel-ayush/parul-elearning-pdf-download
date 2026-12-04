@@ -117,10 +117,26 @@ function checkJsSyntax(filePath) {
 function assertSafeMatchPattern(pattern, target, label) {
   assert.ok(typeof pattern === "string", `${target}: ${label} must be a string`);
   assert.ok(
-    !OVERBROAD_HOST_PATTERNS.has(pattern) && !/^https?:\/\/\*(?:\.[a-z]{2,63})?\/\*$/i.test(pattern),
+    !OVERBROAD_HOST_PATTERNS.has(pattern) &&
+      !/^https?:\/\/\*(?:\.(?:com|net|org|edu|gov|io|co|ac|in|uk|us|de|fr)){1,2}\/\*$/i.test(pattern),
     `${target}: overly broad ${label} (${pattern})`
   );
   assert.ok(pattern.startsWith("https://"), `${target}: ${label} must use https:// (${pattern})`);
+  assert.match(
+    pattern,
+    /^https:\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/.*$/i,
+    `${target}: invalid ${label} (${pattern})`
+  );
+}
+
+function assertSafeRelativeAsset(extDir, relPath, target, label) {
+  assert.ok(typeof relPath === "string" && relPath.trim().length > 0, `${target}: empty ${label} path`);
+  assert.ok(!path.isAbsolute(relPath) && !relPath.includes("\\"), `${target}: invalid relative ${label} path (${relPath})`);
+  const resolved = path.resolve(extDir, relPath);
+  const rel = path.relative(extDir, resolved);
+  assert.ok(!rel.startsWith("..") && !path.isAbsolute(rel), `${target}: path traversal in ${label} (${relPath})`);
+  assert.ok(fs.existsSync(resolved), `${target}: missing ${label} file ${relPath}`);
+  return resolved;
 }
 
 function validateManifestSecurity(target, manifest, compat) {
@@ -136,15 +152,22 @@ function validateManifestSecurity(target, manifest, compat) {
   }
 
   if (manifest.background !== undefined) {
-    assert.ok(manifest.background && typeof manifest.background === "object", `${target}: background must be an object`);
+    assert.ok(manifest.background && typeof manifest.background === "object" && !Array.isArray(manifest.background), `${target}: background must be an object`);
     for (const bgKey of compat.forbiddenBackgroundKeys) {
       assert.ok(!(bgKey in manifest.background), `${target}: unsupported background.${bgKey}`);
     }
   }
 
+  if (manifest.action !== undefined) {
+    assert.ok(manifest.action && typeof manifest.action === "object" && !Array.isArray(manifest.action), `${target}: action must be an object`);
+  }
+
   if ("content_security_policy" in manifest) {
-    assert.equal(typeof manifest.content_security_policy, "object", `${target}: MV3 content_security_policy must be an object`);
-    const pagesPolicy = String(manifest.content_security_policy?.extension_pages || "");
+    assert.ok(
+      manifest.content_security_policy && typeof manifest.content_security_policy === "object" && !Array.isArray(manifest.content_security_policy),
+      `${target}: MV3 content_security_policy must be an object`
+    );
+    const pagesPolicy = String(manifest.content_security_policy.extension_pages || "");
     assert.ok(!/unsafe-eval|unsafe-inline/i.test(pagesPolicy), `${target}: unsafe CSP directive in extension_pages`);
     assert.ok(!/http:\/\/(?!127\.0\.0\.1|localhost)/i.test(pagesPolicy), `${target}: insecure http:// source in CSP`);
   }
@@ -202,8 +225,7 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
     }
     assert.ok(Array.isArray(cs.js) && cs.js.length > 0, `${target}: content_scripts missing js`);
     for (const jsRel of cs.js) {
-      const jsPath = path.join(extDir, jsRel);
-      assert.ok(fs.existsSync(jsPath), `${target}: missing content script ${jsRel}`);
+      assertSafeRelativeAsset(extDir, jsRel, target, "content_script");
     }
   }
 
@@ -211,8 +233,7 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
   for (const size of ["16", "32", "48", "128"]) {
     const iconRel = manifest.icons[size];
     assert.ok(iconRel, `${target}: missing icon size ${size}`);
-    const iconPath = path.join(extDir, iconRel);
-    assert.ok(fs.existsSync(iconPath), `${target}: missing icon file ${iconRel}`);
+    const iconPath = assertSafeRelativeAsset(extDir, iconRel, target, `icon.${size}`);
     const dims = readPngDimensions(iconPath);
     const expected = Number(size);
     assert.deepEqual(dims, { width: expected, height: expected }, `${target}: icon ${iconRel} expected ${expected}x${expected}, got ${dims.width}x${dims.height}`);
@@ -226,27 +247,23 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
   const backgroundFiles = new Set();
   if (compat.backgroundMode === "service_worker") {
     assert.ok(manifest.background?.service_worker, `${target}: missing background.service_worker`);
-    const swPath = path.join(extDir, manifest.background.service_worker);
-    assert.ok(fs.existsSync(swPath), `${target}: missing service_worker file`);
+    const swPath = assertSafeRelativeAsset(extDir, manifest.background.service_worker, target, "background.service_worker");
     backgroundFiles.add(path.resolve(swPath));
   } else if (compat.backgroundMode === "scripts") {
     assert.ok(Array.isArray(manifest.background?.scripts) && manifest.background.scripts.length > 0, `${target}: missing background.scripts`);
     for (const bg of manifest.background.scripts) {
-      const bgPath = path.join(extDir, bg);
-      assert.ok(fs.existsSync(bgPath), `${target}: missing background script ${bg}`);
+      const bgPath = assertSafeRelativeAsset(extDir, bg, target, "background.scripts");
       backgroundFiles.add(path.resolve(bgPath));
     }
     assert.ok(manifest.browser_specific_settings?.gecko?.id, `${target}: missing gecko.id`);
     assert.ok(manifest.browser_specific_settings?.gecko?.strict_min_version, `${target}: missing gecko.strict_min_version`);
   } else {
     if (manifest.background?.service_worker) {
-      const swPath = path.join(extDir, manifest.background.service_worker);
-      assert.ok(fs.existsSync(swPath), `${target}: missing service_worker file`);
+      const swPath = assertSafeRelativeAsset(extDir, manifest.background.service_worker, target, "background.service_worker");
       backgroundFiles.add(path.resolve(swPath));
     }
     for (const bg of manifest.background?.scripts || []) {
-      const bgPath = path.join(extDir, bg);
-      assert.ok(fs.existsSync(bgPath), `${target}: missing background script ${bg}`);
+      const bgPath = assertSafeRelativeAsset(extDir, bg, target, "background.scripts");
       backgroundFiles.add(path.resolve(bgPath));
     }
   }
@@ -259,6 +276,16 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
 
     for (const { re, label } of UNSAFE_JS_PATTERNS) {
       assert.ok(!re.test(src), `Forbidden ${label} in ${rel}`);
+    }
+
+    for (const m of src.matchAll(/\.innerHTML\s*=\s*([^;\r\n]+)/g)) {
+      const rhs = m[1].trim();
+      const isStatic =
+        rhs === "SVG_ICON" ||
+        /^"[^"]*"$/.test(rhs) ||
+        /^'[^']*'$/.test(rhs) ||
+        (/^`[^`]*`$/.test(rhs) && !rhs.includes("${"));
+      assert.ok(isStatic, `Dynamic innerHTML assignment disallowed in ${rel}: ${rhs.slice(0, 60)}`);
     }
 
     if (backgroundFiles.has(path.resolve(file))) {
@@ -351,7 +378,7 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
             runBlockIndent = null;
           } else {
             assert.ok(
-              !/\$\{\{\s*(?:inputs|github\.event|needs|steps)\./.test(line),
+              !/\$\{\{\s*(?:inputs\.|github\.event\.|github\.head_ref\b|github\.base_ref\b|github\.ref_name\b|needs\.|steps\.)/.test(line),
               `Unsafe expression interpolation inside run block at ${rel}:${i + 1}; pass via env:`
             );
             continue;
@@ -364,7 +391,7 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
             runBlockIndent = singleRun[1].length;
           } else {
             assert.ok(
-              !/\$\{\{\s*(?:inputs|github\.event|needs|steps)\./.test(val),
+              !/\$\{\{\s*(?:inputs\.|github\.event\.|github\.head_ref\b|github\.base_ref\b|github\.ref_name\b|needs\.|steps\.)/.test(val),
               `Unsafe inline expression inside run command at ${rel}:${i + 1}; pass via env:`
             );
           }

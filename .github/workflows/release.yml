@@ -61,10 +61,14 @@ jobs:
               echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
               exit 1
             fi
-            RESOLVED=$(node scripts/release.mjs resolve-stable "$RELEASES_JSON" "$FILE_VERSION")
-            TARGET_VER=$(node -e "console.log(JSON.parse(process.argv[1]).targetVersion)" "$RESOLVED")
-            TARGET_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).targetTag)" "$RESOLVED")
-            BASE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).baseTag)" "$RESOLVED")
+            RESOLVED=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs resolve-stable - "$FILE_VERSION")
+            TARGET_VER=$(printf '%s' "$RESOLVED" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).targetVersion)")
+            TARGET_TAG=$(printf '%s' "$RESOLVED" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).targetTag)")
+            BASE_TAG=$(printf '%s' "$RESOLVED" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).baseTag)")
+            if git rev-parse -q --verify "refs/tags/${TARGET_TAG}^{commit}" >/dev/null 2>&1; then
+              echo "Release tag ${TARGET_TAG} already exists in git."
+              exit 1
+            fi
 
             echo "mode=stable" >> "$GITHUB_OUTPUT"
             echo "version=$TARGET_VER" >> "$GITHUB_OUTPUT"
@@ -75,12 +79,12 @@ jobs:
             exit 0
           fi
 
-          PRE_INFO=$(node scripts/release.mjs next-pre "$RELEASES_JSON" "$FILE_VERSION")
-          NEXT_VER=$(node -e "console.log(JSON.parse(process.argv[1]).nextVersion)" "$PRE_INFO")
-          PRE_TAG=$(node -e "console.log(JSON.parse(process.argv[1]).preTag)" "$PRE_INFO")
-          BASE_STABLE=$(node -e "console.log(JSON.parse(process.argv[1]).baseStableTag)" "$PRE_INFO")
+          PRE_INFO=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs next-pre - "$FILE_VERSION")
+          NEXT_VER=$(printf '%s' "$PRE_INFO" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).nextVersion)")
+          PRE_TAG=$(printf '%s' "$PRE_INFO" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).preTag)")
+          BASE_STABLE=$(printf '%s' "$PRE_INFO" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).baseStableTag)")
 
-          CURRENT_PRE_TAG=$(node -e "const r = JSON.parse(process.argv[1]).filter(x => !x.isDraft && x.isPrerelease).sort((a, b) => new Date(b.publishedAt || 0) - new Date(a.publishedAt || 0))[0]; console.log(r ? r.tagName : '');" "$RELEASES_JSON")
+          CURRENT_PRE_TAG=$(printf '%s' "$RELEASES_JSON" | node -e "const fs=require('node:fs'),r=JSON.parse(fs.readFileSync(0,'utf8')).filter(x=>!x.isDraft&&x.isPrerelease).sort((a,b)=>new Date(b.publishedAt||0)-new Date(a.publishedAt||0))[0];console.log(r?r.tagName:'');")
           CURRENT_PRE_SHA=""
           if [ -n "$CURRENT_PRE_TAG" ]; then
             CURRENT_PRE_SHA=$(git rev-parse -q --verify "refs/tags/${CURRENT_PRE_TAG}^{commit}" 2>/dev/null || echo "")
@@ -229,8 +233,8 @@ jobs:
           fi
 
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
-          CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "nightly" "$TAG")
-          for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
+          CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "nightly" "$TAG")
+          for old_tag in $(printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));console.log([...c.deletePre,...c.deleteStable].join(' '));"); do
             gh release delete "$old_tag" --yes --cleanup-tag || true
           done
 
@@ -280,13 +284,15 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           RELEASE_TARGET="$GITHUB_SHA"
+          SYNC_WARNING=""
           if ! git diff --quiet; then
             git add VERSION package.json package-lock.json extensions/*/manifest.json
             git commit -m "chore(release): prepare $TAG [skip ci]"
             if git push origin HEAD:main; then
               RELEASE_TARGET=$(git rev-parse HEAD)
             else
-              echo "Note: branch protection blocked direct version commit to main; tagging release directly."
+              echo "::warning::Branch protection prevented auto-pushing synced manifest versions to main; tagging ${GITHUB_SHA::7}. Run 'npm run version:sync ${VERSION}' in your release PR next time."
+              SYNC_WARNING="Main branch manifests were not updated due to branch protection; release ZIPs are stamped at v${VERSION}."
               git reset --hard "$GITHUB_SHA"
             fi
           fi
@@ -300,13 +306,17 @@ jobs:
             --latest
 
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
-          CLEANUP=$(node scripts/release.mjs cleanup "$RELEASES_JSON" "stable" "$TAG")
-          for old_tag in $(node -e "const c = JSON.parse(process.argv[1]); console.log([...c.deletePre, ...c.deleteStable].join(' '));" "$CLEANUP"); do
+          CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "stable" "$TAG")
+          for old_tag in $(printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));console.log([...c.deletePre,...c.deleteStable].join(' '));"); do
             gh release delete "$old_tag" --yes --cleanup-tag || true
           done
 
           {
             echo "### Published Stable Release \`$TAG\`"
+            if [ -n "$SYNC_WARNING" ]; then
+              echo ""
+              echo "> **Note:** $SYNC_WARNING"
+            fi
             echo '```text'
             cat dist/SHA256SUMS.txt
             echo '```'

@@ -75,12 +75,58 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
 
     const filenameText = await page.evaluate(() => {
       const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
-      return sr.querySelector(".doc-filename").textContent.trim();
+      return {
+        toggleText: sr.querySelector(".btn-text").textContent.trim(),
+        docTitle: sr.querySelector(".doc-title").textContent.trim(),
+        docFilename: sr.querySelector(".doc-filename").textContent.trim(),
+      };
     });
-    assert.ok(filenameText.endsWith(".pdf"), `${label}: expected .pdf filename, got ${filenameText}`);
-    assert.ok(filenameText.includes("Unit 1 Notes"), `${label}: expected Unit 1 Notes in filename, got ${filenameText}`);
-    assert.ok(!filenameText.includes("8f7b3a12"), `${label}: UUID prefix leaked into filename: ${filenameText}`);
+    assert.equal(filenameText.toggleText, "Download PDF", `${label}: active toggle text mismatch`);
+    assert.ok(filenameText.docTitle.includes("Design of Data Structures"), `${label}: expected course context in doc-title, got ${filenameText.docTitle}`);
+    assert.ok(filenameText.docFilename.endsWith(".pdf"), `${label}: expected .pdf filename, got ${filenameText.docFilename}`);
+    assert.ok(filenameText.docFilename.includes("Unit 1 Notes"), `${label}: expected Unit 1 Notes in filename, got ${filenameText.docFilename}`);
+    assert.ok(!filenameText.docFilename.includes("8f7b3a12"), `${label}: UUID prefix leaked into filename: ${filenameText.docFilename}`);
 
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".close-btn").click();
+    });
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".panel")?.hidden === true;
+      });
+    }, `${label}: close-btn timeout`);
+
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+    });
+    await page.mouse.click(10, 10);
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".panel")?.hidden === true;
+      });
+    }, `${label}: outside-click close timeout`);
+
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+    });
+    await page.mouse.move(10, 10);
+    await page.mouse.wheel(0, 120);
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".panel")?.hidden === true;
+      });
+    }, `${label}: scroll close timeout`);
+
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+    });
     await page.keyboard.press("Escape");
     await waitUntil(async () => {
       return await page.evaluate(() => {

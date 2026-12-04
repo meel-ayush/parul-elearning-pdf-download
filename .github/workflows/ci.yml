@@ -32,6 +32,7 @@ jobs:
       e2e_chrome: ${{ steps.filter.outputs.e2e_chrome }}
       e2e_firefox: ${{ steps.filter.outputs.e2e_firefox }}
       e2e_safari: ${{ steps.filter.outputs.e2e_safari }}
+      safari_xcode: ${{ steps.filter.outputs.safari_xcode }}
       e2e_website: ${{ steps.filter.outputs.e2e_website }}
     steps:
       - uses: actions/checkout@v7
@@ -279,7 +280,7 @@ jobs:
       needs.unit-tests.result != 'cancelled' &&
       needs.package-verify.result != 'failure' &&
       needs.package-verify.result != 'cancelled' &&
-      needs.changes.outputs.safari == 'true'
+      needs.changes.outputs.safari_xcode == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 10
     permissions:

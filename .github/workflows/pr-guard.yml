@@ -26,10 +26,10 @@ jobs:
             exit 0
           fi
 
-          FILES_JSON=$(gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100")
-          MATCH=$(node -e '
-            const pages = JSON.parse(process.argv[1]);
-            const expectedCount = Number(process.argv[2] || "0");
+          MATCH=$(gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" | CHANGED_FILES_COUNT="$CHANGED_FILES_COUNT" node -e '
+            const fs = require("node:fs");
+            const pages = JSON.parse(fs.readFileSync(0, "utf8"));
+            const expectedCount = Number(process.env.CHANGED_FILES_COUNT || "0");
             const files = pages.flat();
             const protectedLower = new Set([
               "version",
@@ -48,7 +48,7 @@ jobs:
             }
             const truncated = expectedCount > files.length;
             process.stdout.write(JSON.stringify({ hits, truncated, fetched: files.length, expectedCount }));
-          ' "$FILES_JSON" "$CHANGED_FILES_COUNT")
+          ')
 
           HIT_LIST=$(node -e 'const m = JSON.parse(process.argv[1]); console.log(m.hits.join(", "));' "$MATCH")
           TRUNCATED=$(node -e 'const m = JSON.parse(process.argv[1]); console.log(m.truncated ? "true" : "false");' "$MATCH")

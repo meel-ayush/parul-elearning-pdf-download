@@ -32,26 +32,28 @@ export function classifyChangedFiles(files) {
   const e2eAnyTests = e2eHelpers || TARGETS.some(t => perTargetE2eTests[t]);
   const websiteTests = matches([/^tests\/website\//]);
   const pkg = matches([/^package(-lock)?\.json$/, /^\.gitattributes$/]);
+  const gitattributes = matches([/^\.gitattributes$/]);
   const ciWorkflow = matches([/^\.github\/workflows\/ci\.yml$/]);
   const setupAction = matches([/^\.github\/actions\//]);
   const releaseWorkflow = matches([/^\.github\/workflows\/release\.yml$/]);
   const guardGovernance = matches([/^\.github\/workflows\/pr-guard\.yml$/, /^\.github\/CODEOWNERS$/]);
-  const sharedTooling = pkg || ciWorkflow || changesScript || releaseScripts;
+  const ciCore = pkg || ciWorkflow || changesScript;
 
   const out = {};
   for (const t of TARGETS) {
-    out[t] = perTarget[t] || lintScript || sharedTooling;
+    out[t] = perTarget[t] || lintScript || releaseScripts || ciCore;
   }
-  out.extensions_any = extensionsAny || sharedTooling;
-  out.parity = extensionsAny || lintScript || sharedTooling;
-  out.website = website || lintScript || sharedTooling;
-  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || sharedTooling;
-  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || sharedTooling;
-  out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseWorkflow || sharedTooling).join(",");
+  out.extensions_any = extensionsAny || releaseScripts || ciCore;
+  out.parity = extensionsAny || lintScript || releaseScripts || ciCore;
+  out.website = website || lintScript || ciCore;
+  out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || ciCore;
+  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || ciCore;
+  out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseScripts || releaseWorkflow || ciCore).join(",");
   for (const t of TARGETS) {
-    out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || sharedTooling;
+    out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || ciCore;
   }
-  out.e2e_website = website || websiteTests || setupAction || sharedTooling;
+  out.safari_xcode = perTarget.safari || ciWorkflow || gitattributes;
+  out.e2e_website = website || websiteTests || setupAction || ciCore;
   return out;
 }
 
@@ -70,10 +72,10 @@ function resolveChangedFiles() {
     if (base) {
       git(["cat-file", "-e", `${base}^{commit}`]);
       const range = eventName === "pull_request" ? `${base}...HEAD` : `${base}..HEAD`;
-      const out = git(["diff", "--no-renames", "--name-only", range]);
+      const out = git(["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", range]);
       return out ? out.split(/\r?\n/) : [];
     }
-    const out = git(["diff", "--no-renames", "--name-only", "HEAD~1", "HEAD"]);
+    const out = git(["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "HEAD~1", "HEAD"]);
     return out ? out.split(/\r?\n/) : [];
   } catch {
     return null;
@@ -91,6 +93,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
     unit: true,
     packaging_targets: TARGETS.join(","),
     ...Object.fromEntries(TARGETS.map(t => [`e2e_${t}`, true])),
+    safari_xcode: true,
     e2e_website: true,
   };
   const result = files === null ? full : classifyChangedFiles(files);
