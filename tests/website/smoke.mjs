@@ -34,7 +34,8 @@ function startDocsServer() {
     const reqPath = (req.url || "/").split("?")[0];
     const rel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "");
     const resolved = path.resolve(DOCS_DIR, rel);
-    if (!resolved.startsWith(DOCS_DIR) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
+    const relFromRoot = path.relative(DOCS_DIR, resolved);
+    if (relFromRoot.startsWith("..") || path.isAbsolute(relFromRoot) || !fs.existsSync(resolved) || fs.statSync(resolved).isDirectory()) {
       res.writeHead(404, { "Content-Type": "text/plain" });
       res.end("Not Found");
       return;
@@ -270,6 +271,45 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   assert.ok((await page.locator("a.btn-back[href='index.html']").count()) > 0);
 }
 
+async function withPageGuards(page, baseUrl, label, fn) {
+  const pageErrors = [];
+  const consoleErrors = [];
+  const localFailures = [];
+  const onPageError = err => pageErrors.push(err.message);
+  const onConsole = msg => {
+    if (msg.type() === "error" && !/ERR_FAILED|net::ERR_BLOCKED/i.test(msg.text())) {
+      consoleErrors.push(msg.text());
+    }
+  };
+  const onRequestFailed = req => {
+    if (req.url().startsWith(baseUrl) && !(req.resourceType() === "media" && req.failure()?.errorText === "net::ERR_ABORTED")) {
+      localFailures.push(`REQUEST_FAILED ${req.url()} (${req.failure()?.errorText || "unknown"})`);
+    }
+  };
+  const onResponse = res => {
+    if (res.url().startsWith(baseUrl) && res.status() >= 400) {
+      localFailures.push(`${res.status()} ${res.url()}`);
+    }
+  };
+
+  page.on("pageerror", onPageError);
+  page.on("console", onConsole);
+  page.on("requestfailed", onRequestFailed);
+  page.on("response", onResponse);
+
+  try {
+    await fn();
+    assert.equal(pageErrors.length, 0, `${label}: pageerror: ${pageErrors.join("; ")}`);
+    assert.equal(consoleErrors.length, 0, `${label}: console errors: ${consoleErrors.join("; ")}`);
+    assert.equal(localFailures.length, 0, `${label}: local HTTP errors: ${localFailures.join("; ")}`);
+  } finally {
+    page.off("pageerror", onPageError);
+    page.off("console", onConsole);
+    page.off("requestfailed", onRequestFailed);
+    page.off("response", onResponse);
+  }
+}
+
 async function main() {
   const { server, port } = await startDocsServer();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -293,32 +333,7 @@ async function main() {
       await page.setViewportSize({ width: vp.width, height: vp.height });
 
       for (const file of PAGES) {
-        const pageErrors = [];
-        const consoleErrors = [];
-        const localFailures = [];
-        const onPageError = err => pageErrors.push(err.message);
-        const onConsole = msg => {
-          if (msg.type() === "error" && !/ERR_FAILED|net::ERR_BLOCKED/i.test(msg.text())) {
-            consoleErrors.push(msg.text());
-          }
-        };
-        const onRequestFailed = req => {
-          if (req.url().startsWith(baseUrl) && !(req.resourceType() === "media" && req.failure()?.errorText === "net::ERR_ABORTED")) {
-            localFailures.push(`REQUEST_FAILED ${req.url()} (${req.failure()?.errorText || "unknown"})`);
-          }
-        };
-        const onResponse = res => {
-          if (res.url().startsWith(baseUrl) && res.status() >= 400) {
-            localFailures.push(`${res.status()} ${res.url()}`);
-          }
-        };
-
-        page.on("pageerror", onPageError);
-        page.on("console", onConsole);
-        page.on("requestfailed", onRequestFailed);
-        page.on("response", onResponse);
-
-        try {
+        await withPageGuards(page, baseUrl, `${file} (${vp.name})`, async () => {
           const resp = await page.goto(`${baseUrl}/${file}`, { waitUntil: "load" });
           assert.ok(resp && resp.status() === 200, `${file} (${vp.name}): unexpected status ${resp?.status()}`);
 
@@ -348,16 +363,7 @@ async function main() {
               assert.equal(rangeResp.status(), 206, `${file}: range request failed for ${vSrc}`);
             }
           }
-
-          assert.equal(pageErrors.length, 0, `${file} (${vp.name}): pageerror: ${pageErrors.join("; ")}`);
-          assert.equal(consoleErrors.length, 0, `${file} (${vp.name}): console errors: ${consoleErrors.join("; ")}`);
-          assert.equal(localFailures.length, 0, `${file} (${vp.name}): local HTTP errors: ${localFailures.join("; ")}`);
-        } finally {
-          page.off("pageerror", onPageError);
-          page.off("console", onConsole);
-          page.off("requestfailed", onRequestFailed);
-          page.off("response", onResponse);
-        }
+        });
       }
     }
 
@@ -372,7 +378,9 @@ async function main() {
 
     for (const interactiveVp of VIEWPORTS.filter(v => v.name === "desktop-1440" || v.name === "tablet-640" || v.name === "narrow-320")) {
       await page.setViewportSize({ width: interactiveVp.width, height: interactiveVp.height });
-      await exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, interactiveVp.width >= 960);
+      await withPageGuards(page, baseUrl, `interactive (${interactiveVp.name})`, () =>
+        exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, interactiveVp.width >= 960)
+      );
     }
 
     console.log("Website responsive breakpoints, layout containment, media, and interactive checks passed.");

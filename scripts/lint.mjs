@@ -455,7 +455,7 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
       assert.ok(!re.test(src), `Forbidden ${label} in ${rel}`);
     }
 
-    for (const m of src.matchAll(/\.innerHTML\s*=(?!=)\s*([^\r\n]+)/g)) {
+    for (const m of src.matchAll(/\.innerHTML\s*(?:\+=|=(?!=))\s*([^\r\n]+)/g)) {
       const rhs = m[1].trim().replace(/;\s*$/, "").trim();
       const isStatic =
         rhs === "SVG_ICON" ||
@@ -527,7 +527,7 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
   const ghDir = path.join(rootDir, ".github");
   if (fs.existsSync(ghDir)) {
     for (const ymlFile of collectFiles(ghDir).filter(f => /\.ya?ml$/i.test(f))) {
-      const rel = path.relative(rootDir, ymlFile);
+      const rel = path.relative(rootDir, ymlFile).replace(/\\/g, "/");
       const raw = fs.readFileSync(ymlFile, "utf8");
       assert.ok(!/\t/.test(raw), `Tab indentation disallowed in ${rel}`);
       const nonCommentYaml = raw
@@ -538,18 +538,19 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
         !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(nonCommentYaml),
         `Deprecated Node 20 GitHub Action tag in ${rel}`
       );
-      if (rel.includes("workflows") && /\bpull_request_target\b/.test(nonCommentYaml)) {
+      const isWorkflow = rel.startsWith(".github/workflows/");
+      if (isWorkflow && /\bpull_request_target\b/.test(nonCommentYaml)) {
         assert.ok(
           !/actions\/checkout/.test(nonCommentYaml),
           `Security violation: pull_request_target workflow ${rel} must not use actions/checkout`
         );
       }
-      if (rel.includes("workflows")) {
+      if (isWorkflow) {
         assert.match(nonCommentYaml, /^permissions:\s*\{\s*\}/m, `Workflow ${rel} must restrict top-level permissions to {}`);
         const jobsIdx = nonCommentYaml.search(/^jobs:\s*$/m);
         if (jobsIdx !== -1) {
           const jobsPart = nonCommentYaml.slice(jobsIdx);
-          const jobMatches = [...jobsPart.matchAll(/^  ([a-z0-9-]+):\s*$/gm)];
+          const jobMatches = [...jobsPart.matchAll(/^  ([a-zA-Z0-9_-]+):\s*(?:#.*)?$/gm)];
           for (let j = 0; j < jobMatches.length; j++) {
             const start = jobMatches[j].index;
             const end = j + 1 < jobMatches.length ? jobMatches[j + 1].index : jobsPart.length;
@@ -580,7 +581,7 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
         if (singleRun) {
           const val = singleRun[2].trim();
           const indicator = val.replace(/\s+#.*$/, "").trim();
-          if (indicator === "|" || indicator === "|-" || indicator === "|+" || indicator === ">" || indicator === ">-" || indicator === ">+") {
+          if (/^[|>](?:[+-]\d*|\d+[+-]?)?$/.test(indicator)) {
             runBlockIndent = singleRun[1].length;
           } else {
             assert.ok(

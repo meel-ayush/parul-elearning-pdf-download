@@ -147,6 +147,8 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
   assert.throws(() => resolveStableReleaseTarget(running, "1.0.0"));
   assert.throws(() => resolveStableReleaseTarget(running, "0.9.9"));
   assert.throws(() => resolveStableReleaseTarget(running, "2.0-invalid"));
+  assert.throws(() => resolveStableReleaseTarget(running, "01.0.0"));
+  assert.throws(() => resolveStableReleaseTarget(running, "70000.0.0"));
 
   assert.deepEqual(
     computeRetentionCleanup(
@@ -442,6 +444,8 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
   assert.equal(classifyChangedFiles(["VERSION"]).packaging_targets, "chrome,firefox,safari");
   assert.equal(classifyChangedFiles(["VERSION"]).e2e_chrome, false);
   assert.equal(classifyChangedFiles(["scripts/config.mjs"]).safari_xcode, false);
+  assert.equal(classifyChangedFiles(["scripts/config.mjs"]).website, true);
+  assert.equal(classifyChangedFiles(["scripts/config.mjs"]).e2e_website, true);
   assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).safari_xcode, true);
   assert.equal(classifyChangedFiles([".github/workflows/ci.yml"]).e2e_chrome, true);
   assert.deepEqual(classifyChangedFiles(["extensions/chrome/content.js", "docs/ios.html"]), {
@@ -677,6 +681,7 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       { target: "chrome", file: "content.js", append: '\nlocation.href = "javascript:alert(1)";\n', re: /javascript: navigation sink/ },
       { target: "chrome", file: "content.js", append: '\nconst u = "http://evil.example.com/a.pdf";\n', re: /insecure http:\/\/ URL/ },
       { target: "chrome", file: "content.js", append: '\nconst payload = "x"; document.body.innerHTML = payload;\n', re: /Dynamic innerHTML/ },
+      { target: "chrome", file: "content.js", append: '\nconst payload = "x"; document.body.innerHTML += payload;\n', re: /Dynamic innerHTML/ },
       { target: "chrome", file: "service-worker.js", append: "\nwindow.foo = 1;\n", re: /unavailable in MV3 background/ },
       { target: "chrome", file: "service-worker.js", append: "\nconst x = new XMLHttpRequest();\n", re: /XMLHttpRequest unavailable in MV3 background/ },
       { target: "safari", file: "content.js", append: "\nchrome.downloads.download({});\n", re: /Undeclared downloads API/ },
@@ -725,9 +730,21 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
 
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),
-      "permissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+      "permissions: {}\njobs:\n  build_app:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /must define timeout-minutes/);
+
+    fs.mkdirSync(path.join(tmp, ".github/actions/workflows-helper"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, ".github/actions/workflows-helper/action.yml"),
+      "name: Helper\nruns:\n  using: composite\n  steps:\n    - run: echo ok\n"
+    );
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\njobs:\n  build_app:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: |2\n          echo ${{ inputs.bad }}\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
+    fs.rmSync(path.join(tmp, ".github/actions/workflows-helper"), { recursive: true, force: true });
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
     assert.throws(() => validateWorkflowAndTooling(tmp), /must restrict top-level permissions/);

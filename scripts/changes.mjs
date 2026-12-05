@@ -22,7 +22,8 @@ export function classifyChangedFiles(files) {
   const website = matches([/^docs\//]);
   const lintScript = matches([/^scripts\/lint\.mjs$/]);
   const zipScripts = matches([/^scripts\/(zip|build-zips|verify-zips)\.mjs$/]);
-  const releaseScripts = matches([/^scripts\/(version|release|config)\.mjs$/, /^VERSION$/]);
+  const configScript = matches([/^scripts\/config\.mjs$/]);
+  const releaseScripts = matches([/^scripts\/(version|release)\.mjs$/, /^VERSION$/]) || configScript;
   const changesScript = matches([/^scripts\/changes\.mjs$/]);
   const unitTests = matches([/^tests\/unit\//]);
   const e2eHelpers = matches([/^tests\/e2e\/helpers\//]);
@@ -45,7 +46,7 @@ export function classifyChangedFiles(files) {
   }
   out.extensions_any = extensionsAny || releaseScripts || ciCore;
   out.parity = extensionsAny || lintScript || releaseScripts || ciCore;
-  out.website = website || lintScript || ciCore;
+  out.website = website || lintScript || configScript || ciCore;
   out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || ciCore;
   out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || ciCore;
   out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseScripts || releaseWorkflow || ciCore).join(",");
@@ -53,7 +54,7 @@ export function classifyChangedFiles(files) {
     out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || ciCore;
   }
   out.safari_xcode = perTarget.safari || ciWorkflow || gitattributes;
-  out.e2e_website = website || websiteTests || setupAction || ciCore;
+  out.e2e_website = website || websiteTests || setupAction || configScript || ciCore;
   return out;
 }
 

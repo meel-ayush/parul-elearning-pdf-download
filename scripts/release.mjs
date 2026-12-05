@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertValidSemVer } from "./version.mjs";
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 
@@ -53,9 +54,7 @@ export function computeNextPreReleaseVersion(releases, fallbackVersion = "1.0.0"
 
 export function resolveStableReleaseTarget(releases, fileVersion) {
   const cleanFile = String(fileVersion || "").trim().replace(/^v/i, "");
-  if (!parseSemVer(cleanFile)) {
-    throw new Error(`Invalid VERSION file value: "${fileVersion}". Expected X.Y.Z.`);
-  }
+  assertValidSemVer(cleanFile);
 
   const stable = getSortedStableReleases(releases);
   const currentBase = stable.length > 0 ? stable[0].tagName.replace(/^v/i, "") : "0.0.0";
