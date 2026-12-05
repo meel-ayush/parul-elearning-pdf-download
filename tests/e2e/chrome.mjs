@@ -189,6 +189,34 @@ async function main() {
     assert.ok(embedTab.url().includes("Signature=emb1"), `Expected embed URL in new tab, got: ${embedTab.url()}`);
     await embedTab.close();
 
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c4/object", { waitUntil: "domcontentloaded" });
+    await waitForToggleClass(cdp, "active-state");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Object panel open timeout");
+    const objectFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.ok(objectFilename.includes("Object Guide") && objectFilename.endsWith(".pdf"), `Expected cleaned object PDF filename, got: ${objectFilename}`);
+    const [objectTab] = await Promise.all([
+      context.waitForEvent("page", { timeout: 5000 }),
+      clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-secondary")),
+    ]);
+    assert.ok(objectTab.url().includes("Signature=obj1"), `Expected object URL in new tab, got: ${objectTab.url()}`);
+    await objectTab.close();
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c5/anchor", { waitUntil: "domcontentloaded" });
+    await waitForToggleClass(cdp, "active-state");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Anchor panel open timeout");
+    const anchorFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.ok(anchorFilename.includes("Anchor Notes") && anchorFilename.endsWith(".pdf"), `Expected cleaned anchor PDF filename, got: ${anchorFilename}`);
+    const pagesBeforeAnchorDownload = context.pages().length;
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const anchorDlItem = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Anchor Notes"));
+    }, "Expected Anchor Notes download item in chrome.downloads", 6000);
+    assert.equal(context.pages().length, pagesBeforeAnchorDownload, "Anchor Download button must not open a new tab");
+    assert.ok(fs.readFileSync(anchorDlItem.filename).equals(SAMPLE_PDF), "Anchor downloaded PDF contents mismatch");
+
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("Chrome extension E2E tests passed.");
   } finally {

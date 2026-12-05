@@ -217,6 +217,54 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     );
     assert.ok(embedOpenedUrl.includes("Signature=emb1"), `${label}: embed Open in Tab lost URL`);
 
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c4/object", { waitUntil: "domcontentloaded" });
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
+      });
+    }, `${label}: object active-state timeout`);
+    const objectFilename = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return sr.querySelector(".doc-filename").textContent.trim();
+    });
+    assert.ok(objectFilename.includes("Object Guide") && objectFilename.endsWith(".pdf"), `${label}: expected Object Guide.pdf, got ${objectFilename}`);
+    const objectOpenedUrl = await triggerAndCaptureTabUrl(
+      context,
+      () =>
+        page.evaluate(() => {
+          const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+          sr.querySelector(".btn-secondary").click();
+        }),
+      "Signature=obj1"
+    );
+    assert.ok(objectOpenedUrl.includes("Signature=obj1"), `${label}: object Open in Tab lost URL`);
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c5/anchor", { waitUntil: "domcontentloaded" });
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
+      });
+    }, `${label}: anchor active-state timeout`);
+    const anchorFilename = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return sr.querySelector(".doc-filename").textContent.trim();
+    });
+    assert.ok(anchorFilename.includes("Anchor Notes") && anchorFilename.endsWith(".pdf"), `${label}: expected Anchor Notes.pdf, got ${anchorFilename}`);
+    const anchorOpenedUrl = await triggerAndCaptureTabUrl(
+      context,
+      () =>
+        page.evaluate(() => {
+          const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+          sr.querySelector(".btn-secondary").click();
+        }),
+      "Signature=anc1"
+    );
+    assert.ok(anchorOpenedUrl.includes("Signature=anc1"), `${label}: anchor Open in Tab lost URL`);
+
     assert.equal(pageErrors.length, 0, `${label}: unexpected WebKit page errors: ${pageErrors.join("; ")}`);
   } finally {
     await context.close();

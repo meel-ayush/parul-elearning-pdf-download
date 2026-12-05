@@ -162,6 +162,9 @@ async function main() {
     assert.equal(await page.evaluate(() => document.getElementById("parul-pdf-helper-root")?.shadowRoot), null);
     await page.locator("#viewer-area iframe").waitFor({ state: "attached", timeout: 5000 });
 
+    await page.mouse.click(1280 - 42, 720 - 42);
+    await page.mouse.click(10, 10);
+
     await openTabViaPanel(context, page, "Signature=abc%2Bdef%3D");
 
     await page.bringToFront();
@@ -203,6 +206,28 @@ async function main() {
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c3/embed", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
     await openTabViaPanel(context, page, "Signature=emb1");
+
+    await page.bringToFront();
+    const pagesBeforeEmbedDownload = context.pages().length;
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const embedSavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Syllabus Embed") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c3/embed download did not write Syllabus Embed PDF to disk", 8000);
+    assert.equal(context.pages().length, pagesBeforeEmbedDownload, "Firefox c3/embed Download must not open an extra tab");
+    assert.ok(fs.readFileSync(embedSavedPdf).equals(SAMPLE_PDF), "Firefox c3/embed downloaded PDF bytes mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c4/object", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await openTabViaPanel(context, page, "Signature=obj1");
+
+    await page.bringToFront();
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c5/anchor", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await openTabViaPanel(context, page, "Signature=anc1");
 
     assert.equal(pageErrors.length, 0, `Unexpected Firefox page errors: ${pageErrors.join("; ")}`);
     console.log("Firefox extension E2E tests passed.");

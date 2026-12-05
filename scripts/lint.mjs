@@ -415,10 +415,13 @@ function validateRepoScriptsSyntax() {
 function validateDocsAndBookmarklets() {
   const docsDir = path.join(ROOT, "docs");
   const requiredPages = ["index.html", "desktop.html", "android.html", "ios.html", "privacy.html"];
-
   for (const page of requiredPages) {
+    assert.ok(fs.existsSync(path.join(docsDir, page)), `Missing docs page: docs/${page}`);
+  }
+  const htmlPages = fs.readdirSync(docsDir).filter(f => f.endsWith(".html"));
+
+  for (const page of htmlPages) {
     const pagePath = path.join(docsDir, page);
-    assert.ok(fs.existsSync(pagePath), `Missing docs page: docs/${page}`);
     const html = fs.readFileSync(pagePath, "utf8");
 
     assert.ok(/<!doctype html>/i.test(html), `Missing DOCTYPE in docs/${page}`);

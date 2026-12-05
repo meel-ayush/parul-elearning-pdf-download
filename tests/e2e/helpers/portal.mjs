@@ -131,6 +131,49 @@ export function startMockHttpsServer() {
       return;
     }
 
+    if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/classrooms/c4/object") {
+      const objPdf =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/44556677-8899-aabb-ccdd-eeff00112233-Object_Guide.pdf?Signature=obj1";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html>
+<head><title>Elearning Parul University</title></head>
+<body>
+  <div id="viewer-area">
+    <header>
+      <button type="button" aria-label="Back">← Back</button>
+      <h2>Object Guide</h2>
+      <span>Pdf</span>
+    </header>
+    <object data="${objPdf}" type="application/pdf" width="400" height="300"></object>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+
+    if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/classrooms/c5/anchor") {
+      const anchorPdf =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/55667788-99aa-bbcc-ddee-ff0011223344-Anchor_Notes.pdf?Signature=anc1";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html>
+<head><title>Elearning Parul University</title></head>
+<body>
+  <div id="viewer-area">
+    <header>
+      <button type="button" aria-label="Back">← Back</button>
+      <h2>Anchor Notes</h2>
+      <span>Pdf</span>
+    </header>
+    <canvas width="400" height="500"></canvas>
+    <a href="${anchorPdf}">Open Lecture PDF</a>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+
     if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/viewer.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end("<!doctype html><html><body>Viewer Frame</body></html>");

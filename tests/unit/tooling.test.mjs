@@ -536,8 +536,13 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
       /needs:\s*\[changes,\s*static-checks,\s*unit-tests,\s*package-verify\]/,
       `${heavyJob} must fail fast on static-checks, unit-tests, and package-verify`
     );
+    assert.match(blockMatch[0], /needs\.changes\.result\s*==\s*'success'/);
+    assert.match(blockMatch[0], /needs\.static-checks\.result\s*!=\s*'failure'/);
+    assert.match(blockMatch[0], /needs\.static-checks\.result\s*!=\s*'cancelled'/);
     assert.match(blockMatch[0], /needs\.unit-tests\.result\s*!=\s*'failure'/);
+    assert.match(blockMatch[0], /needs\.unit-tests\.result\s*!=\s*'cancelled'/);
     assert.match(blockMatch[0], /needs\.package-verify\.result\s*!=\s*'failure'/);
+    assert.match(blockMatch[0], /needs\.package-verify\.result\s*!=\s*'cancelled'/);
   }
 
   validateWorkflowAndTooling(ROOT);
