@@ -625,13 +625,16 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /environment:\s*\r?\n\s*name:\s*production/);
   assert.match(actionYml, /--no-shell/);
   assert.match(ciYml, /CONFIGURATION_BUILD_DIR="\$BUILD_DIR"/);
-  assert.match(prGuardYml, /\bpull_request_target\b/);
+  assert.doesNotMatch(prGuardYml, /\bpull_request_target\b/);
+  assert.match(prGuardYml, /\bpull_request:/);
+  assert.match(prGuardYml, /branches:\s*\[main\]/);
+  assert.match(prGuardYml, /pull-requests:\s*read/);
   assert.match(prGuardYml, /^permissions:\s*\{\s*\}/m);
   assert.doesNotMatch(prGuardYml, /actions\/checkout/);
   assert.match(prGuardYml, /gh api --paginate/);
   assert.match(prGuardYml, /readFileSync\(0,\s*"utf8"\)/);
   assert.match(prGuardYml, /previous_filename/);
-  assert.match(prGuardYml, /gh pr close/);
+  assert.match(prGuardYml, /exit 1/);
   assert.match(prGuardYml, /concurrency:/);
   assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
   assert.match(releaseYml, /refs\/tags\/\$\{TARGET_TAG\}\^\{commit\}/);
@@ -652,6 +655,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /repair_stable/);
   assert.match(releaseYml, /--invert-grep/);
   assert.match(releaseYml, /format-notes/);
+  assert.doesNotMatch(releaseYml, /targetCommitish/);
   assert.match(releaseGuardYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseGuardYml, /types:\s*\[published,\s*prereleased,\s*released\]/);
   assert.match(releaseGuardYml, /github\.event\.release\.author\.login != 'github-actions\[bot\]'/);
@@ -828,11 +832,14 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
-    fs.writeFileSync(
-      path.join(tmp, ".github/workflows/ci.yml"),
-      "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n"
-    );
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n");
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe inline expression/);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - run: gh release list --json tagName,targetCommitish\n");
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Invalid gh release list --json field/);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - run: gh run list --json status,bogusRunField\n");
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Invalid gh run list --json field/);
 
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),
@@ -987,6 +994,7 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.equal(okRes.status, "pr_opened");
     assert.equal(okRes.branch, "sync-manifest-versions");
+    assert.equal(okRes.prNumber, "9");
     assert.equal(prCreateCalls, 2);
     assert.equal(mergeCalls, 1);
 
@@ -1096,7 +1104,11 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       repo: "o/r",
       ghToken: "tok",
       rootDir: tmpRepo,
-      execFn: () => JSON.stringify([{ updatedAt: "2026-12-05T10:00:00Z" }]),
+      execFn: () =>
+        JSON.stringify([
+          { event: "schedule", updatedAt: "2026-12-05T12:00:00Z" },
+          { event: "workflow_dispatch", updatedAt: "2026-12-05T10:00:00Z" },
+        ]),
     });
     assert.equal(apiReleaseTime, Math.floor(Date.parse("2026-12-05T10:00:00Z") / 1000));
     assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim(), baseSha);
@@ -1200,10 +1212,23 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     execFileSync("git", ["commit", "-m", "Update README"], { cwd: tmpRepo, stdio: "pipe" });
     assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), false);
 
+    fs.mkdirSync(path.join(tmpRepo, "tests/unit"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "tests/unit/dummy.test.mjs"), "export const x = 1;\n");
+    fs.mkdirSync(path.join(tmpRepo, "scripts"), { recursive: true });
+    fs.writeFileSync(path.join(tmpRepo, "scripts/lint.mjs"), "export const y = 1;\n");
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "Update lint and unit tests only"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), false);
+
     syncAllVersions("1.1.0", tmpRepo);
     execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
     execFileSync("git", ["commit", "-m", "Sync manifest versions to v1.1.0 (#15)"], { cwd: tmpRepo, stdio: "pipe" });
     assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), false);
+
+    fs.writeFileSync(path.join(tmpRepo, "scripts/zip.mjs"), "export const z = 1;\n");
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "Update zip packager"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), true);
 
     const manifestAfterSync = JSON.parse(fs.readFileSync(path.join(tmpRepo, "extensions/chrome/manifest.json"), "utf8"));
     manifestAfterSync.incognito = "split";

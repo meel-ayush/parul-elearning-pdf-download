@@ -9,12 +9,12 @@ const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 export const RELEASE_WATCH_PATHS = [
   "VERSION",
   "extensions/",
-  "scripts/",
-  "tests/",
-  "package.json",
-  "package-lock.json",
+  "scripts/config.mjs",
+  "scripts/version.mjs",
+  "scripts/zip.mjs",
+  "scripts/build-zips.mjs",
+  "scripts/verify-zips.mjs",
   ".gitattributes",
-  ".github/actions/",
 ];
 const SYNC_FILE_RE = /^(?:package(?:-lock)?\.json|extensions\/[^/]+\/manifest\.json)$/;
 
