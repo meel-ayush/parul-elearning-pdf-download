@@ -54,12 +54,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
           FORCE_BUILD: ${{ inputs.force || 'false' }}
           REPAIR_STABLE: ${{ inputs.repair_stable || 'false' }}
         run: |
           git fetch --tags --force origin
           FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
 
           if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REPAIR_STABLE" = "true" ]; }; then
             if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ] && [ "${GITHUB_ACTOR,,}" != "github-actions[bot]" ]; then
@@ -98,7 +99,7 @@ jobs:
           DIFF_BASE="${CURRENT_PRE_SHA:-${BASE_STABLE}}"
 
           HAS_CHANGES="false"
-          STABLE_PENDING=$(gh run list --workflow release.yml --branch main --event push --limit 3 --json status | node -e "const fs=require('node:fs'),r=JSON.parse(fs.readFileSync(0,'utf8')||'[]');console.log(r.some(x=>x.status==='queued'||x.status==='in_progress'||x.status==='waiting')?'true':'false');")
+          STABLE_PENDING=$(gh run list --workflow release.yml --branch main --limit 10 --json databaseId,event,status | node -e "const fs=require('node:fs'),me=Number(process.env.RUN_ID||'0'),r=JSON.parse(fs.readFileSync(0,'utf8')||'[]');console.log(r.some(x=>x.databaseId!==me&&(x.event==='push'||x.event==='workflow_dispatch')&&(x.status==='queued'||x.status==='in_progress'||x.status==='waiting'||x.status==='pending'||x.status==='requested'))?'true':'false');")
           if [ "$STABLE_PENDING" = "true" ]; then
             HAS_CHANGES="false"
           elif [ -n "$CURRENT_PRE_SHA" ] && [ "$HEAD_SHA" = "$CURRENT_PRE_SHA" ]; then
@@ -196,7 +197,7 @@ jobs:
           BUILD_DATE=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M IST')
           CHANGELOG=""
           if [ -n "$BASE_REF" ] && git rev-parse -q --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
-            CHANGELOG=$(git log --no-merges --invert-grep --grep='^Sync manifest versions' --format="- %s (%h)" "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/ | head -n 30 || true)
+            CHANGELOG=$(git log --no-merges --invert-grep --grep='^Sync manifest versions' --format="- %s (%h)" "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/config.mjs scripts/version.mjs scripts/zip.mjs scripts/build-zips.mjs scripts/verify-zips.mjs .gitattributes | head -n 30 || true)
           fi
           NOTES_JSON=$(node -e 'const fs=require("node:fs");console.log(JSON.stringify({mode:"nightly",version:process.argv[1],tag:process.argv[2],baseRef:process.argv[3],sha:process.argv[4],buildDate:process.argv[5],changelog:process.argv[6],checksums:fs.readFileSync(process.argv[7],"utf8")}));' "$VERSION" "$TAG" "$BASE_REF" "$GITHUB_SHA" "$BUILD_DATE" "$CHANGELOG" "dist/SHA256SUMS.txt")
           printf '%s' "$NOTES_JSON" | node scripts/release.mjs format-notes > dist/RELEASE_NOTES.md
@@ -221,7 +222,7 @@ jobs:
               --prerelease
           fi
 
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "nightly" "$TAG")
           printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
             if [ -n "$old_tag" ]; then
@@ -305,7 +306,7 @@ jobs:
             --notes-file dist/RELEASE_NOTES.md \
             --latest
 
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "stable" "$TAG")
           printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
             if [ -n "$old_tag" ]; then
