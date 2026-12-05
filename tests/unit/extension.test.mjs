@@ -25,6 +25,8 @@ function loadServiceWorker(target = "chrome", overrides = {}) {
     },
     downloads: {
       download: overrides.download || ((opts, cb) => cb(101)),
+      ...(overrides.onChanged ? { onChanged: overrides.onChanged } : {}),
+      ...(overrides.cancel ? { cancel: overrides.cancel } : {}),
     },
     ...(overrides.chrome || {}),
   };
@@ -35,6 +37,7 @@ function loadServiceWorker(target = "chrome", overrides = {}) {
 
   const context = vm.createContext({
     chrome: chromeMock,
+    ...(overrides.browser !== undefined ? { browser: overrides.browser } : {}),
     URL,
     URLSearchParams,
     console,
@@ -51,7 +54,7 @@ function loadContentHelpers(target = "chrome", runtimeMock = undefined) {
   const raw = fs.readFileSync(contentPath, "utf8");
   const injected = raw.replace(
     /if\s*\(\s*document\.readyState\s*===\s*"loading"\s*\)/,
-    `globalThis.__testExports = { isHostAllowed, resolvePdfCandidate, isSupportedPdf, cleanBaseSlug, computeCleanFilename };\n  if (document.readyState === "loading")`
+    `globalThis.__testExports = { isHostAllowed, resolvePdfCandidate, isSupportedPdf, cleanBaseSlug, cleanCourseName, computeCleanFilename, isBackControlEl };\n  if (document.readyState === "loading")`
   );
   assert.notEqual(injected, raw, `Failed to hook ${target}/content.js test exports`);
 
@@ -100,14 +103,26 @@ function invokeSwMessage(listener, message, sender) {
   });
 }
 
-test("all three extensions keep release metadata and icon parity", () => {
-  const manifests = ALL_TARGETS.map(t =>
-    JSON.parse(fs.readFileSync(path.join(ROOT, "extensions", t, "manifest.json"), "utf8"))
+test("all three extensions keep release metadata, incognito settings, and shared script parity", () => {
+  const manifests = Object.fromEntries(
+    ALL_TARGETS.map(t => [t, JSON.parse(fs.readFileSync(path.join(ROOT, "extensions", t, "manifest.json"), "utf8"))])
   );
-  assert.equal(new Set(manifests.map(m => m.version)).size, 1);
-  assert.equal(new Set(manifests.map(m => m.name)).size, 1);
-  assert.equal(new Set(manifests.map(m => m.description)).size, 1);
-  assert.equal(new Set(manifests.map(m => m.homepage_url)).size, 1);
+  assert.equal(new Set(ALL_TARGETS.map(t => manifests[t].version)).size, 1);
+  assert.equal(new Set(ALL_TARGETS.map(t => manifests[t].name)).size, 1);
+  assert.equal(new Set(ALL_TARGETS.map(t => manifests[t].description)).size, 1);
+  assert.equal(new Set(ALL_TARGETS.map(t => manifests[t].homepage_url)).size, 1);
+  assert.equal(manifests.chrome.incognito, "split");
+  assert.equal(manifests.firefox.incognito, "spanning");
+
+  const norm = s => s.replace(/\r\n/g, "\n");
+  const baseContent = norm(fs.readFileSync(path.join(ROOT, "extensions/chrome/content.js"), "utf8"));
+  for (const t of ["firefox", "safari"]) {
+    assert.equal(norm(fs.readFileSync(path.join(ROOT, "extensions", t, "content.js"), "utf8")), baseContent);
+  }
+  assert.equal(
+    norm(fs.readFileSync(path.join(ROOT, "extensions/chrome/service-worker.js"), "utf8")),
+    norm(fs.readFileSync(path.join(ROOT, "extensions/firefox/service-worker.js"), "utf8"))
+  );
 });
 
 test("isHostAllowed across Chrome, Firefox, and Safari allows official domains and rejects lookalikes", () => {
@@ -156,7 +171,15 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
       content.resolvePdfCandidate("https://elearning.paruluniversity.ac.in/viewer?file=%2Fdocs%2Fnotes.pdf"),
       "https://elearning.paruluniversity.ac.in/docs/notes.pdf"
     );
+    assert.equal(
+      content.resolvePdfCandidate(`https://elearning.paruluniversity.ac.in/#viewer?file=${encodeURIComponent(signed)}`),
+      signed
+    );
     assert.ok(content.resolvePdfCandidate("https://elearning.paruluniversity.ac.in/files/Unit%201%2Epdf?token=1"));
+    assert.ok(content.resolvePdfCandidate("https://elearning.paruluniversity.ac.in/files/LECTURE_05.PDF?token=1"));
+    assert.ok(content.resolvePdfCandidate("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:443/a.pdf"));
+    assert.equal(content.resolvePdfCandidate("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:8443/a.pdf"), null);
+    assert.equal(content.resolvePdfCandidate("https://user:pass@edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
     assert.equal(content.resolvePdfCandidate("http://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
     assert.equal(content.resolvePdfCandidate("javascript:alert(1)"), null);
     assert.equal(content.resolvePdfCandidate(""), null);
@@ -207,8 +230,11 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
   for (const reserved of ["CON", "prn", "Aux", "nul", "COM1", "com9", "LPT1", "lpt9"]) {
     assert.equal(sanitizeFilename(reserved), `${reserved}_doc.pdf`);
     assert.equal(sanitizeFilename(`${reserved}.pdf`), `${reserved}_doc.pdf`);
+    assert.equal(sanitizeFilename(`${reserved} .pdf`), `${reserved}_doc.pdf`);
   }
 
+  assert.equal(sanitizeFilename("Unit 1..pdf"), "Unit 1.pdf");
+  assert.equal(sanitizeFilename("Notes - .pdf"), "Notes.pdf");
   assert.equal(sanitizeFilename("   "), "Document.pdf");
   assert.equal(sanitizeFilename("...---___"), "Document.pdf");
   assert.equal(sanitizeFilename(null), "Document.pdf");
@@ -220,6 +246,16 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
 
   for (const target of ALL_TARGETS) {
     const content = loadContentHelpers(target);
+    assert.equal(content.cleanCourseName("303105201 Design of Data Structures 4"), "Design of Data Structures");
+    assert.equal(content.cleanCourseName("303105201 Operating Systems"), "Operating Systems");
+    assert.equal(content.cleanCourseName("CS-301: Computer Networks (3)"), "Computer Networks");
+    assert.equal(content.cleanCourseName("DBMS"), "DBMS");
+
+    assert.equal(content.isBackControlEl({ textContent: "← Back", getAttribute: () => null }), true);
+    assert.equal(content.isBackControlEl({ textContent: "Back to Course", getAttribute: () => null }), true);
+    assert.equal(content.isBackControlEl({ textContent: "Feedback", getAttribute: () => null }), false);
+    assert.equal(content.isBackControlEl({ textContent: "Playback", getAttribute: () => null }), false);
+
     assert.equal(
       content.cleanBaseSlug("8f7b3a12-9c4e-4f81-b5d2-0123456789ab-Unit_1_Notes.pdf"),
       "Unit 1 Notes"
@@ -248,6 +284,8 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
       content.computeCleanFilename("Data Structures", "Unit 1", "fallback"),
       "Data Structures - Unit 1.pdf"
     );
+    assert.equal(content.computeCleanFilename("Unit 1.", "", "fallback"), "Unit 1.pdf");
+    assert.ok(content.computeCleanFilename("A".repeat(200), "", "fallback").length <= 150);
     assert.equal(
       content.computeCleanFilename("", "", content.cleanBaseSlug("Lecture_Slides.pdf")),
       "Lecture Slides.pdf"
@@ -405,6 +443,66 @@ test("service-worker message handler covers downloads, fallbacks, errors, and ta
       validSender
     );
     assert.deepEqual(unsupportedRes.response, { ok: false, unsupported: true });
+
+    let onChgListener = null;
+    const dlForbiddenSw = loadServiceWorker(target, {
+      download(_opts, cb) {
+        cb(77);
+        queueMicrotask(() => {
+          onChgListener?.({ id: 77, state: { current: "interrupted" }, error: { current: "SERVER_FORBIDDEN" } });
+        });
+      },
+      onChanged: {
+        addListener(fn) { onChgListener = fn; },
+        removeListener() { onChgListener = null; },
+      },
+    });
+    const forbiddenRes = await invokeSwMessage(
+      dlForbiddenSw.messageListener,
+      { type: "DOWNLOAD_PARUL_PDF", url: pdfUrl },
+      validSender
+    );
+    assert.equal(forbiddenRes.response.ok, false);
+    assert.equal(forbiddenRes.response.error, "SERVER_FORBIDDEN");
+
+    let mimeListener = null;
+    let cancelledId = null;
+    const mimeHtmlSw = loadServiceWorker(target, {
+      download(_opts, cb) {
+        cb(88);
+        queueMicrotask(() => {
+          mimeListener?.({ id: 88, mime: { current: "text/html" } });
+        });
+      },
+      cancel(id) { cancelledId = id; },
+      onChanged: {
+        addListener(fn) { mimeListener = fn; },
+        removeListener() { mimeListener = null; },
+      },
+    });
+    const mimeHtmlRes = await invokeSwMessage(
+      mimeHtmlSw.messageListener,
+      { type: "DOWNLOAD_PARUL_PDF", url: pdfUrl },
+      validSender
+    );
+    assert.equal(mimeHtmlRes.response.ok, false);
+    assert.match(mimeHtmlRes.response.error, /HTML page/);
+    assert.equal(cancelledId, 88);
+
+    const privCalls = [];
+    const privSw = loadServiceWorker(target, {
+      browser: target === "firefox" ? {} : undefined,
+      download(opts, cb) {
+        privCalls.push(opts);
+        cb(55);
+      },
+    });
+    await invokeSwMessage(
+      privSw.messageListener,
+      { type: "DOWNLOAD_PARUL_PDF", url: pdfUrl, filename: "Secret.pdf" },
+      { id: "test-extension-id", origin: "https://elearning.paruluniversity.ac.in", tab: { id: 2, incognito: true } }
+    );
+    assert.equal(privCalls[0].incognito, target === "firefox" ? true : undefined);
   }
 });
 
@@ -431,6 +529,8 @@ test("mobile bookmarklets validate hosts and resolve nested PDF URLs", () => {
 
     const spacesPdf = "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a/b.pdf?Signature=1&Expires=9";
     assert.equal(ctx.isAllowed(spacesPdf), true);
+    assert.equal(ctx.isAllowed("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:443/a.pdf"), true);
+    assert.equal(ctx.isAllowed("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:8443/a.pdf"), false);
     assert.equal(ctx.isAllowed("http://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), false);
     assert.equal(ctx.isAllowed("https://digitaloceanspaces.com.evil.com/a.pdf"), false);
     assert.equal(ctx.isAllowed("https://paruluniversity.ac.in.attacker.tld/a.pdf"), false);
@@ -440,6 +540,10 @@ test("mobile bookmarklets validate hosts and resolve nested PDF URLs", () => {
 
     assert.equal(ctx.resolve(`https://elearning.paruluniversity.ac.in/v?file=${encodeURIComponent(spacesPdf)}`), spacesPdf);
     assert.equal(ctx.resolve(`https://elearning.paruluniversity.ac.in/#viewer?src=${encodeURIComponent(spacesPdf)}`), spacesPdf);
+    assert.equal(
+      ctx.resolve("https://elearning.paruluniversity.ac.in/viewer?file=%2Fdocs%2FLecture.PDF"),
+      "https://elearning.paruluniversity.ac.in/docs/Lecture.PDF"
+    );
     assert.equal(ctx.resolve(spacesPdf), spacesPdf);
     assert.equal(ctx.resolve("https://evil.example.com/a.pdf"), "");
     assert.equal(ctx.resolve("ftp://elearning.paruluniversity.ac.in/a.pdf"), "");
@@ -551,7 +655,7 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
     location: domNgxWithTag.location,
     fetch: async u => {
       fetchCalls.push(u);
-      return { ok: true, blob: async () => ({ size: 10 }) };
+      return { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 10 }) };
     },
   });
   vm.runInContext(androidBody, androidCtx);
@@ -560,6 +664,22 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
   assert.equal(domNgxWithTag.created[0].download, "Android_Notes.pdf");
   assert.equal(domNgxWithTag.created[0].clicked, true);
   assert.deepEqual(revokedUrls, ["blob:mock/pdf"]);
+
+  const domHtmlRedirect = buildDomMock({ "ngx-extended-pdf-viewer": [buildDomMock().makeEl("ngx-extended-pdf-viewer", { src: wrappedUrl })] });
+  const androidHtmlCtx = vm.createContext({
+    URL: MockUrl,
+    URLSearchParams,
+    setTimeout: fn => fn(),
+    performance: { getEntriesByType: () => [] },
+    alert: msg => alerts.push(msg),
+    document: domHtmlRedirect.documentMock,
+    location: domHtmlRedirect.location,
+    fetch: async () => ({ ok: true, headers: { get: () => "text/html; charset=utf-8" }, blob: async () => ({ size: 500 }) }),
+  });
+  vm.runInContext(androidBody, androidHtmlCtx);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(domHtmlRedirect.created[0].href, samplePdf);
+  assert.equal(domHtmlRedirect.created[0].target, "_blank");
 
   for (const iosBody of iosBodies) {
     const domObj = buildDomMock();
@@ -573,16 +693,17 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
   }
 });
 
-test("content script downloadCurrentPdf handles sendMessage success, double-click lock, and lastError fallback", () => {
-  for (const target of ["chrome", "firefox"]) {
+test("content script handles Downloads, Safari Blob mode, SPA context updates, and non-Node scroll guards", async () => {
+  for (const target of ALL_TARGETS) {
     const contentPath = path.join(ROOT, "extensions", target, "content.js");
     const raw = fs.readFileSync(contentPath, "utf8");
     const hooked = raw.replace(
       /if\s*\(\s*document\.readyState\s*===\s*"loading"\s*\)/,
-      `globalThis.__uiTest = { downloadCurrentPdf, updateActivePdf, getState: () => ({ activePdf, isDownloading }), getUi: () => ({ statusEl, downloadBtn }) };\n  if (document.readyState === "loading")`
+      `globalThis.__uiTest = { downloadCurrentPdf, updateActivePdf, handleScrollClose, setPanelVisibility, getState: () => ({ activePdf, isDownloading }), getUi: () => ({ statusEl, downloadBtn }) };\n  if (document.readyState === "loading")`
     );
     assert.notEqual(hooked, raw);
 
+    let mockHeadingText = "Operating Systems - Unit 1";
     const makeMockDom = () => {
       const elements = [];
       const makeNode = tag => {
@@ -596,6 +717,8 @@ test("content script downloadCurrentPdf handles sendMessage success, double-clic
           style: {},
           attributes: {},
           listeners: {},
+          contains: () => false,
+          focus() {},
           setAttribute(k, v) {
             this.attributes[k] = String(v);
           },
@@ -624,7 +747,7 @@ test("content script downloadCurrentPdf handles sendMessage success, double-clic
           attachShadow() {
             return makeNode("shadow");
           },
-          querySelectorAll: () => [],
+          querySelectorAll: sel => (sel === "h1, h2, h3, h4, strong" ? [{ textContent: mockHeadingText }] : []),
           querySelector: () => null,
         };
         return node;
@@ -638,36 +761,53 @@ test("content script downloadCurrentPdf handles sendMessage success, double-clic
           body: rootNode,
           getElementById: () => null,
           createElement: makeNode,
-          querySelectorAll: () => [],
+          querySelectorAll: sel => (sel === "h1, h2, h3, h4, strong" ? [{ textContent: mockHeadingText }] : []),
           querySelector: () => null,
           addEventListener: () => {},
+          removeEventListener: () => {},
         },
       };
     };
 
+    class MockBlobUrl extends URL {
+      static createObjectURL() {
+        return "blob:mock/doc";
+      }
+      static revokeObjectURL() {}
+    }
+
     const dom1 = makeMockDom();
     const sent = [];
     let pendingCb = null;
-    const chromeSuccess = {
-      runtime: {
-        lastError: null,
-        sendMessage(msg, cb) {
-          sent.push(msg);
-          pendingCb = cb;
-        },
-      },
-    };
+    const chromeSuccess =
+      target === "safari"
+        ? { runtime: { getManifest: () => ({ manifest_version: 3 }) } }
+        : {
+            runtime: {
+              getManifest: () => ({ manifest_version: 3, background: {} }),
+              lastError: null,
+              sendMessage(msg, cb) {
+                sent.push(msg);
+                pendingCb = cb;
+              },
+            },
+          };
+    const directFetches = [];
     const ctx1 = vm.createContext({
       chrome: chromeSuccess,
       location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/1/student", pathname: "/classrooms/1/student" },
       document: dom1.document,
-      window: { addEventListener: () => {} },
+      window: { addEventListener: () => {}, removeEventListener: () => {} },
       performance: { getEntriesByType: () => [] },
       MutationObserver: class { observe() {} },
       PerformanceObserver: class { observe() {} },
-      URL,
+      URL: MockBlobUrl,
       URLSearchParams,
       Date,
+      fetch: async (u, opts) => {
+        directFetches.push({ url: u, opts });
+        return { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 128 }) };
+      },
       setTimeout,
       clearTimeout,
       setInterval: () => 0,
@@ -676,47 +816,82 @@ test("content script downloadCurrentPdf handles sendMessage success, double-clic
     vm.runInContext(hooked, ctx1);
 
     const samplePdf = "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Notes_1.pdf";
-    ctx1.__uiTest.updateActivePdf(samplePdf);
-    ctx1.__uiTest.downloadCurrentPdf();
-    ctx1.__uiTest.downloadCurrentPdf();
-    assert.equal(sent.length, 1, `${target}: concurrent clicks while downloading must be ignored`);
-    pendingCb({ ok: true, filename: "Notes 1.pdf" });
-    assert.equal(ctx1.__uiTest.getState().isDownloading, false);
-    assert.match(ctx1.__uiTest.getUi().statusEl.textContent, /Downloaded: Notes 1\.pdf/);
+    assert.equal(ctx1.__uiTest.updateActivePdf(samplePdf), true);
+    assert.equal(ctx1.__uiTest.getState().activePdf.filename, "Operating Systems - Unit 1.pdf");
 
-    const dom2 = makeMockDom();
-    const chromeFail = {
-      runtime: {
-        lastError: { message: "Extension context invalidated." },
-        sendMessage(_msg, cb) {
-          cb(undefined);
+    mockHeadingText = "Operating Systems - Unit 2";
+    assert.equal(ctx1.__uiTest.updateActivePdf(samplePdf), true, `${target}: delayed SPA title change must update activePdf.filename`);
+    assert.equal(ctx1.__uiTest.getState().activePdf.filename, "Operating Systems - Unit 2.pdf");
+
+    ctx1.__uiTest.downloadCurrentPdf();
+    ctx1.__uiTest.downloadCurrentPdf();
+
+    if (target === "safari") {
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(sent.length, 0, "Safari without background must route directly to Blob download");
+      assert.equal(directFetches.length, 1);
+      assert.equal(directFetches[0].opts.credentials, "omit");
+      const safariAnchor = dom1.elements.find(el => el.tagName === "A" && el.clicked);
+      assert.ok(safariAnchor);
+      assert.equal(safariAnchor.href, "blob:mock/doc");
+      assert.equal(safariAnchor.download, "Operating Systems - Unit 2.pdf");
+      assert.equal(safariAnchor.target, undefined, "Download anchor must never set _blank");
+      assert.match(ctx1.__uiTest.getUi().statusEl.textContent, /Downloaded: Operating Systems - Unit 2\.pdf/);
+    } else {
+      assert.equal(sent.length, 1, `${target}: concurrent clicks while downloading must be ignored`);
+      pendingCb({ ok: true, filename: "Operating Systems - Unit 2.pdf" });
+      assert.equal(ctx1.__uiTest.getState().isDownloading, false);
+      assert.match(ctx1.__uiTest.getUi().statusEl.textContent, /Saved: Parul eLearning PDFs\/Operating Systems - Unit 2\.pdf/);
+    }
+
+    ctx1.__uiTest.setPanelVisibility(true);
+    ctx1.__uiTest.handleScrollClose({ target: globalThis, composedPath: () => [] });
+
+    if (target !== "safari") {
+
+      const dom2 = makeMockDom();
+      const fallbackFetches = [];
+      const chromeFail = {
+        runtime: {
+          getManifest: () => ({ manifest_version: 3, background: {} }),
+          lastError: { message: "Extension context invalidated." },
+          sendMessage(_msg, cb) {
+            cb(undefined);
+          },
         },
-      },
-    };
-    const ctx2 = vm.createContext({
-      chrome: chromeFail,
-      location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/1/student", pathname: "/classrooms/1/student" },
-      document: dom2.document,
-      window: { addEventListener: () => {} },
-      performance: { getEntriesByType: () => [] },
-      MutationObserver: class { observe() {} },
-      PerformanceObserver: class { observe() {} },
-      URL,
-      URLSearchParams,
-      Date,
-      setTimeout,
-      clearTimeout,
-      setInterval: () => 0,
-      console,
-    });
-    vm.runInContext(hooked, ctx2);
-    ctx2.__uiTest.updateActivePdf(samplePdf);
-    ctx2.__uiTest.downloadCurrentPdf();
-    const anchorFallback = dom2.elements.find(el => el.tagName === "A" && el.clicked);
-    assert.ok(anchorFallback, `${target}: lastError should trigger direct anchor fallback`);
-    assert.equal(anchorFallback.href, samplePdf);
-    assert.equal(anchorFallback.clicked, true);
-    assert.equal(ctx2.__uiTest.getState().isDownloading, false);
-    assert.match(ctx2.__uiTest.getUi().statusEl.textContent, /Download initiated/);
+      };
+      const ctx2 = vm.createContext({
+        chrome: chromeFail,
+        location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/1/student", pathname: "/classrooms/1/student" },
+        document: dom2.document,
+        window: { addEventListener: () => {}, removeEventListener: () => {} },
+        performance: { getEntriesByType: () => [] },
+        MutationObserver: class { observe() {} },
+        PerformanceObserver: class { observe() {} },
+        URL: MockBlobUrl,
+        URLSearchParams,
+        Date,
+        fetch: async (u, opts) => {
+          fallbackFetches.push({ url: u, opts });
+          return { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 128 }) };
+        },
+        setTimeout,
+        clearTimeout,
+        setInterval: () => 0,
+        console,
+      });
+      vm.runInContext(hooked, ctx2);
+      ctx2.__uiTest.updateActivePdf("https://elearning.paruluniversity.ac.in/docs/SameOrigin.pdf");
+      ctx2.__uiTest.downloadCurrentPdf();
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(fallbackFetches.length, 1);
+      assert.equal(fallbackFetches[0].opts.credentials, "include");
+      const anchorFallback = dom2.elements.find(el => el.tagName === "A" && el.clicked);
+      assert.ok(anchorFallback, `${target}: lastError should trigger Blob anchor fallback`);
+      assert.equal(anchorFallback.href, "blob:mock/doc");
+      assert.equal(anchorFallback.target, undefined);
+      assert.equal(ctx2.__uiTest.getState().isDownloading, false);
+      assert.match(ctx2.__uiTest.getUi().statusEl.textContent, /Downloaded:/);
+    }
   }
 });

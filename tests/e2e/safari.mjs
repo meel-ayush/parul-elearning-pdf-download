@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { webkit } from "playwright";
-import { SHADOW_TEST_HOOK, startLocalConnectProxy, startMockHttpsServer, triggerAndCaptureTabUrl, waitUntil } from "./helpers/portal.mjs";
+import { SAMPLE_PDF, SHADOW_TEST_HOOK, startLocalConnectProxy, startMockHttpsServer, triggerAndCaptureTabUrl, waitUntil } from "./helpers/portal.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAFARI_CONTENT_JS = path.join(ROOT, "extensions", "safari", "content.js");
@@ -11,6 +12,7 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
   const pageErrors = [];
   const context = await browser.newContext({
     viewport: { width: 1280, height: 720 },
+    acceptDownloads: true,
     ignoreHTTPSErrors: true,
     proxy: { server: `http://127.0.0.1:${proxyPort}` },
   });
@@ -150,6 +152,29 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     assert.equal(sponsorInfo.open, true, `${label}: sponsor tray toggle failed`);
     assert.equal(sponsorInfo.upi, "ayushmeel@ptyes", `${label}: unexpected UPI chip text`);
 
+    const pagesBeforeDl = context.pages().length;
+    const [dlEvent] = await Promise.all([
+      page.waitForEvent("download", { timeout: 6000 }),
+      page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        sr.querySelector(".btn-primary").click();
+      }),
+    ]);
+    assert.equal(context.pages().length, pagesBeforeDl, `${label}: Safari Download PDF must not open a new tab`);
+    const dlName = dlEvent.suggestedFilename();
+    assert.ok(dlName.includes("Unit 1 Notes") && dlName.endsWith(".pdf"), `${label}: unexpected Safari suggested filename: ${dlName}`);
+    assert.ok(!dlName.includes("8f7b3a12"), `${label}: UUID prefix leaked into Safari download filename: ${dlName}`);
+    const dlPath = await dlEvent.path();
+    assert.ok(dlPath && fs.readFileSync(dlPath).equals(SAMPLE_PDF), `${label}: Safari downloaded PDF bytes mismatch`);
+    const dlStatus = await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        const s = sr?.querySelector(".status")?.textContent || "";
+        return s.includes("Downloaded:") ? s : "";
+      });
+    }, `${label}: Safari download status timeout`);
+    assert.ok(dlStatus.includes("Unit 1 Notes"));
+
     const openedUrl = await triggerAndCaptureTabUrl(
       context,
       () =>
@@ -264,6 +289,33 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
       "Signature=anc1"
     );
     assert.ok(anchorOpenedUrl.includes("Signature=anc1"), `${label}: anchor Open in Tab lost URL`);
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c6/operating", { waitUntil: "domcontentloaded" });
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
+      });
+    }, `${label}: operating active-state timeout`);
+    const opInfo = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return {
+        title: sr.querySelector(".doc-title").textContent.trim(),
+        filename: sr.querySelector(".doc-filename").textContent.trim(),
+      };
+    });
+    assert.ok(opInfo.title.includes("Operating Systems"), `${label}: multi-word subject truncated: ${opInfo.title}`);
+    assert.ok(opInfo.filename.includes("Operating Systems"), `${label}: expected Operating Systems in filename, got ${opInfo.filename}`);
+    const [opDl] = await Promise.all([
+      page.waitForEvent("download", { timeout: 6000 }),
+      page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        sr.querySelector(".btn-primary").click();
+      }),
+    ]);
+    assert.ok(opDl.suggestedFilename().includes("Operating Systems"), `${label}: unexpected Operating Systems download name: ${opDl.suggestedFilename()}`);
+    assert.ok(fs.readFileSync(await opDl.path()).equals(SAMPLE_PDF), `${label}: Operating Systems bytes mismatch`);
 
     assert.equal(pageErrors.length, 0, `${label}: unexpected WebKit page errors: ${pageErrors.join("; ")}`);
   } finally {

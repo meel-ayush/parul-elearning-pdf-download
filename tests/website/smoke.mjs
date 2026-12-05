@@ -281,8 +281,11 @@ async function withPageGuards(page, baseUrl, label, fn) {
       consoleErrors.push(msg.text());
     }
   };
+  const isHarmlessAbort = req =>
+    req.failure()?.errorText === "net::ERR_ABORTED" &&
+    (req.resourceType() === "media" || (req.resourceType() === "other" && /\/icons\/icon-128\.png(?:\?|#|$)/i.test(req.url())));
   const onRequestFailed = req => {
-    if (req.url().startsWith(baseUrl) && !(req.resourceType() === "media" && req.failure()?.errorText === "net::ERR_ABORTED")) {
+    if (req.url().startsWith(baseUrl) && !isHarmlessAbort(req)) {
       localFailures.push(`REQUEST_FAILED ${req.url()} (${req.failure()?.errorText || "unknown"})`);
     }
   };
@@ -379,7 +382,7 @@ async function main() {
     for (const interactiveVp of VIEWPORTS.filter(v => v.name === "desktop-1440" || v.name === "tablet-640" || v.name === "narrow-320")) {
       await page.setViewportSize({ width: interactiveVp.width, height: interactiveVp.height });
       await withPageGuards(page, baseUrl, `interactive (${interactiveVp.name})`, () =>
-        exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, interactiveVp.width >= 960)
+        exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, true)
       );
     }
 

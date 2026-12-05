@@ -35,19 +35,25 @@
     return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   }
 
+  function isBackControlEl(el) {
+    if (!el) return false;
+    const txt = (el.textContent || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
+    const title = (el.getAttribute("title") || "").trim().toLowerCase();
+    const hasIcon = el.querySelector && el.querySelector("[class*='arrow-left' i], [class*='arrow_back' i], [class*='chevron-left' i]");
+    const matchesBackText = /^(?:←\s*)?back(?:\s+to\b.*)?$/.test(txt);
+    const matchesBackAttr = /\bback\b/.test(aria) || /\bback\b/.test(title);
+    return matchesBackText || matchesBackAttr || !!hasIcon;
+  }
+
   function findPortalBackBtn() {
     const primary = document.querySelector("button[aria-label*='back' i], a[aria-label*='back' i], button.btn-back, button.back-btn, .back-button");
     if (primary && isElementVisible(primary)) return primary;
 
     const candidates = document.querySelectorAll("header button, header a, nav button, nav a, .toolbar button, .top-bar button, .header button, button, a, [role='button']");
     for (const el of candidates) {
-      const txt = (el.textContent || "").trim().toLowerCase();
-      const aria = (el.getAttribute("aria-label") || "").trim().toLowerCase();
-      const title = (el.getAttribute("title") || "").trim().toLowerCase();
-      const hasIcon = el.querySelector && el.querySelector("[class*='arrow-left' i], [class*='arrow_back' i], [class*='chevron-left' i]");
-      if (txt === "← back" || txt === "back" || txt.startsWith("← back") || txt.endsWith("back") ||
-          aria === "back" || aria.includes("back") || title === "back" || title.includes("back") || hasIcon) {
-        if (isElementVisible(el)) return el;
+      if (isBackControlEl(el) && isElementVisible(el)) {
+        return el;
       }
     }
     return null;
@@ -59,7 +65,7 @@
       return false;
     }
 
-    const frame = document.querySelector("iframe[src*='.pdf'], iframe[src*='file='], iframe[src*='viewer'], embed[src*='.pdf'], object[data*='.pdf'], iframe[src*='digitaloceanspaces']");
+    const frame = document.querySelector("iframe[src*='.pdf' i], iframe[src*='file=' i], iframe[src*='viewer' i], embed[src*='.pdf' i], object[data*='.pdf' i], iframe[src*='digitaloceanspaces' i]");
     if (frame && isElementVisible(frame)) return true;
 
     const ngViewer = document.querySelector("ngx-extended-pdf-viewer, pdf-viewer, [class*='pdf-viewer'], [id*='pdf-viewer'], [class*='document-viewer']");
@@ -107,40 +113,53 @@
     );
   }
 
+  function isAllowedPdfUrlObj(urlObj) {
+    if (!urlObj || urlObj.protocol !== "https:") return false;
+    if (!isHostAllowed(urlObj.hostname)) return false;
+    if (urlObj.port && urlObj.port !== "443") return false;
+    if (urlObj.username || urlObj.password) return false;
+    let p = urlObj.pathname.toLowerCase();
+    let s = urlObj.search.toLowerCase();
+    try { p = decodeURIComponent(p); } catch {}
+    try { s = decodeURIComponent(s); } catch {}
+    return p.includes(".pdf") || s.includes(".pdf") || urlObj.hostname.includes("digitaloceanspaces.com");
+  }
+
+  function extractWrapperParam(urlObj) {
+    for (const key of ["file", "pdf", "url", "src"]) {
+      const val = urlObj.searchParams.get(key);
+      if (val) return val;
+    }
+    if (urlObj.hash) {
+      const qi = urlObj.hash.indexOf("?");
+      const qs = qi !== -1 ? urlObj.hash.slice(qi) : urlObj.hash.slice(1);
+      const hp = new URLSearchParams(qs);
+      for (const key of ["file", "pdf", "url", "src"]) {
+        const val = hp.get(key);
+        if (val) return val;
+      }
+    }
+    return "";
+  }
+
   function resolvePdfCandidate(raw) {
     if (typeof raw !== "string" || !raw.trim() || raw.length > 8192) return null;
     try {
-      const parsed = new URL(raw, location.href);
+      const parsed = new URL(raw.trim(), location.href);
       if (parsed.protocol !== "https:") return null;
 
-      const fileParam =
-        parsed.searchParams.get("file") ||
-        parsed.searchParams.get("pdf") ||
-        parsed.searchParams.get("url") ||
-        parsed.searchParams.get("src");
+      const fileParam = extractWrapperParam(parsed);
       if (fileParam) {
         try {
           const innerUrl = new URL(fileParam, parsed.origin);
-          if (innerUrl.protocol === "https:" && isHostAllowed(innerUrl.hostname)) {
-            let p = innerUrl.pathname.toLowerCase();
-            let s = innerUrl.search.toLowerCase();
-            try { p = decodeURIComponent(p); } catch {}
-            try { s = decodeURIComponent(s); } catch {}
-            if (p.includes(".pdf") || s.includes(".pdf") || innerUrl.hostname.includes("digitaloceanspaces.com")) {
-              return innerUrl.href;
-            }
+          if (isAllowedPdfUrlObj(innerUrl)) {
+            return innerUrl.href;
           }
         } catch {}
       }
 
-      if (isHostAllowed(parsed.hostname)) {
-        let p = parsed.pathname.toLowerCase();
-        let s = parsed.search.toLowerCase();
-        try { p = decodeURIComponent(p); } catch {}
-        try { s = decodeURIComponent(s); } catch {}
-        if (p.includes(".pdf") || s.includes(".pdf") || parsed.hostname.includes("digitaloceanspaces.com")) {
-          return parsed.href;
-        }
+      if (isAllowedPdfUrlObj(parsed)) {
+        return parsed.href;
       }
       return null;
     } catch {
@@ -163,6 +182,15 @@
     return name || "Document";
   }
 
+  function cleanCourseName(raw) {
+    return String(raw || "")
+      .replace(/^(?:[A-Za-z]*\d+[A-Za-z0-9_.\-()\[\]]*|[A-Z]{2,8}-?\d+)[.\s\-:–—]+/, "")
+      .replace(/\s+\(?\d{1,3}\)?$/, "")
+      .replace(/_/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   function extractPageContext() {
     let subject = "";
     let topic = "";
@@ -175,7 +203,7 @@
       if (headerContainer) {
         const texts = Array.from(headerContainer.querySelectorAll("h1, h2, h3, h4, span, div, strong"))
           .map(el => (el.textContent || "").trim().replace(/\s+/g, " "))
-          .filter(t => t && t.toLowerCase() !== "back" && !t.toLowerCase().endsWith("back") && t.toLowerCase() !== "pdf" && t.toLowerCase() !== "download" && t.toLowerCase() !== "print" && t.length < 100);
+          .filter(t => t && !/^(?:←\s*)?back$/i.test(t) && t.toLowerCase() !== "pdf" && t.toLowerCase() !== "download" && t.toLowerCase() !== "print" && t.length < 100);
         if (texts.length > 0) {
           topic = texts[0].replace(/_/g, " ").trim();
         }
@@ -188,7 +216,7 @@
       if (fullText.includes("Subjects >") || fullText.includes(" > ")) {
         const parts = fullText.split(">").map(s => s.trim());
         if (parts.length >= 2) {
-          subject = parts[1].replace(/^[0-9A-Za-z_.\-()\[\]]+[\s\-:–—]+|[0-9A-Za-z_.\-()\[\]]+$/g, "").replace(/_/g, " ").trim();
+          subject = cleanCourseName(parts[1]);
         }
         if (parts.length >= 3 && !topic) {
           topic = parts[2].replace(/_/g, " ").trim();
@@ -198,7 +226,7 @@
           .map(el => (el.textContent || "").trim().replace(/\s+/g, " "))
           .filter(t => t && t.length > 2 && t.length < 80 && !t.toLowerCase().includes("home") && !t.toLowerCase().includes("dashboard") && !t.toLowerCase().includes("subjects"));
         if (items.length >= 1) {
-          subject = items[0].replace(/^[0-9A-Za-z_.\-()\[\]]+[\s\-:–—]+|[0-9A-Za-z_.\-()\[\]]+$/g, "").replace(/_/g, " ").trim();
+          subject = cleanCourseName(items[0]);
         }
         if (items.length >= 2 && !topic) {
           topic = items[1].replace(/_/g, " ").trim();
@@ -213,7 +241,7 @@
         if (text.includes("Subjects >") || text.includes(" > ")) {
           const parts = text.split(">").map(s => s.trim());
           if (parts.length >= 2) {
-            subject = parts[1].replace(/^[0-9A-Za-z_.\-()\[\]]+[\s\-:–—]+|[0-9A-Za-z_.\-()\[\]]+$/g, "").replace(/_/g, " ").trim();
+            subject = cleanCourseName(parts[1]);
           }
           if (parts.length >= 3 && !topic) {
             topic = parts[2].replace(/_/g, " ").trim();
@@ -245,10 +273,17 @@
     let combined = parts.join(" - ")
       .replace(/[<>:"/\\|?*\x00-\x1F]/g, " ")
       .replace(/\s+/g, " ")
+      .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
       .trim();
-    combined = combined.replace(/\.pdf$/i, "");
+    combined = combined
+      .replace(/\.pdf$/i, "")
+      .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
+      .trim();
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(combined)) {
       combined = combined + "_doc";
+    }
+    if (combined.length > 150) {
+      combined = combined.slice(0, 146).replace(/^[._\-\s]+|[._\-\s]+$/g, "").trim();
     }
     const base = combined || cleanSlug || "Document";
     return base + ".pdf";
@@ -273,37 +308,65 @@
     }
   }
 
-  function triggerDirectDownload(url, filename) {
-    if (!url) return false;
+  async function triggerBlobDownload(url, filename) {
+    if (!url || typeof fetch !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      return { ok: false, error: "In-page download is unavailable in this browser." };
+    }
+    let timer = null;
     try {
+      const parsed = new URL(url);
+      const creds = parsed.origin === location.origin ? "include" : "omit";
+      const fetchOpts = { credentials: creds };
+      let controller = null;
+      if (typeof AbortController === "function") {
+        controller = new AbortController();
+        fetchOpts.signal = controller.signal;
+        timer = setTimeout(() => {
+          try { controller.abort(); } catch {}
+        }, 15000);
+      }
+      const response = await fetch(url, fetchOpts);
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (!response || !response.ok) {
+        return { ok: false, error: response ? `Server returned HTTP ${response.status}.` : "Network error." };
+      }
+      const contentType = response.headers && typeof response.headers.get === "function"
+        ? String(response.headers.get("content-type") || "").toLowerCase()
+        : "";
+      if (contentType.includes("text/html")) {
+        return { ok: false, error: "Server returned an HTML page instead of a PDF." };
+      }
+      const blob = await response.blob();
+      if (!blob || blob.size === 0) {
+        return { ok: false, error: "Downloaded file was empty." };
+      }
+      const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = url;
+      a.href = blobUrl;
       a.download = filename || "Document.pdf";
-      a.target = "_blank";
       a.rel = "noopener noreferrer";
-      document.body.appendChild(a);
+      a.style.display = "none";
+      (document.body || document.documentElement).appendChild(a);
       a.click();
       setTimeout(() => {
         try { a.remove(); } catch {}
       }, 300);
-      return true;
-    } catch {
-      try {
-        window.open(url, "_blank", "noopener,noreferrer");
-        return true;
-      } catch {
-        return false;
-      }
+      setTimeout(() => {
+        try { URL.revokeObjectURL(blobUrl); } catch {}
+      }, 30000);
+      return { ok: true, filename: filename || "Document.pdf" };
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      return { ok: false, error: err && err.message ? err.message : "Failed to fetch PDF." };
     }
   }
 
   function updateActivePdf(rawUrl) {
     const directUrl = resolvePdfCandidate(rawUrl);
     if (!directUrl) return false;
-
-    if (activePdf && activePdf.url === directUrl) {
-      return false;
-    }
 
     let rawSlug = "Document.pdf";
     try {
@@ -339,24 +402,60 @@
     return true;
   }
 
+  function extractCandidateFromEl(el) {
+    const src =
+      el.getAttribute("src") ||
+      el.getAttribute("data") ||
+      el.getAttribute("href") ||
+      el.getAttribute("data-pdf-url") ||
+      el.getAttribute("data-file") ||
+      el.getAttribute("data-url");
+    return resolvePdfCandidate(src);
+  }
+
   function scanResources() {
     let candidateUrl = null;
 
-    const domPdfs = document.querySelectorAll(
-      "iframe[src*='file='], iframe[src*='viewer'], iframe, embed, object, [data-pdf-url], [data-file*='.pdf'], [data-url*='.pdf'], a[href*='.pdf']"
+    const domPdfs = Array.from(
+      document.querySelectorAll(
+        "iframe[src*='file=' i], iframe[src*='viewer' i], iframe, embed, object, [data-pdf-url], [data-file*='.pdf' i], [data-url*='.pdf' i], a[href*='.pdf' i]"
+      )
     );
-    for (const el of domPdfs) {
-      const src =
-        el.getAttribute("src") ||
-        el.getAttribute("data") ||
-        el.getAttribute("href") ||
-        el.getAttribute("data-pdf-url") ||
-        el.getAttribute("data-file") ||
-        el.getAttribute("data-url");
-      const resolved = resolvePdfCandidate(src);
+    const orderedPdfs = [
+      ...domPdfs.filter(el => isElementVisible(el)),
+      ...domPdfs.filter(el => !isElementVisible(el)),
+    ];
+    for (const el of orderedPdfs) {
+      const resolved = extractCandidateFromEl(el);
       if (resolved) {
         candidateUrl = resolved;
         break;
+      }
+      if (el.tagName === "IFRAME") {
+        try {
+          const innerDoc = el.contentDocument;
+          if (innerDoc) {
+            const innerEls = innerDoc.querySelectorAll("embed, object, iframe, a[href*='.pdf' i]");
+            for (const sub of innerEls) {
+              const innerResolved = extractCandidateFromEl(sub);
+              if (innerResolved) {
+                candidateUrl = innerResolved;
+                break;
+              }
+            }
+          }
+          if (!candidateUrl && el.contentWindow && el.contentWindow.performance) {
+            const subPerf = el.contentWindow.performance.getEntriesByType("resource");
+            for (let i = subPerf.length - 1; i >= 0; i--) {
+              const resolvedSub = resolvePdfCandidate(subPerf[i].name);
+              if (resolvedSub) {
+                candidateUrl = resolvedSub;
+                break;
+              }
+            }
+          }
+          if (candidateUrl) break;
+        } catch {}
       }
     }
 
@@ -365,7 +464,8 @@
         const entries = performance.getEntriesByType("resource");
         for (let i = entries.length - 1; i >= 0; i--) {
           const name = entries[i].name;
-          if (name.includes(".pdf") || name.includes("file=") || name.includes("digitaloceanspaces")) {
+          const lower = String(name || "").toLowerCase();
+          if (lower.includes(".pdf") || lower.includes("file=") || lower.includes("digitaloceanspaces")) {
             const resolved = resolvePdfCandidate(name);
             if (resolved) {
               candidateUrl = resolved;
@@ -425,6 +525,17 @@
     }, 4000);
   }
 
+  async function completeBlobFallback(targetUrl, targetFilename, priorError = "") {
+    const blobRes = await triggerBlobDownload(targetUrl, targetFilename);
+    resetDownloadState();
+    if (blobRes.ok) {
+      setStatus(`✓ Downloaded: ${blobRes.filename || targetFilename}`);
+      return;
+    }
+    const reason = priorError || blobRes.error || "Download failed.";
+    setStatus(`${reason} Try 'Open in Tab'.`);
+  }
+
   function downloadCurrentPdf() {
     if (!activePdf || isDownloading) return;
     isDownloading = true;
@@ -434,21 +545,29 @@
     }
     setStatus("Starting download...");
 
-    let settled = false;
     const targetUrl = activePdf.url;
     const targetFilename = activePdf.filename;
+    const manifest =
+      typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.getManifest === "function"
+        ? chrome.runtime.getManifest()
+        : null;
+    const hasBackgroundBridge =
+      typeof chrome !== "undefined" &&
+      chrome.runtime &&
+      typeof chrome.runtime.sendMessage === "function" &&
+      (!manifest || Boolean(manifest.background));
 
+    if (!hasBackgroundBridge) {
+      completeBlobFallback(targetUrl, targetFilename);
+      return;
+    }
+
+    let settled = false;
     const watchdogTimer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      const success = triggerDirectDownload(targetUrl, targetFilename);
-      resetDownloadState();
-      if (success) {
-        setStatus(`✓ Download initiated: ${targetFilename}`);
-      } else {
-        setStatus("Download timed out. Try 'Open in Tab'.");
-      }
-    }, 3500);
+      completeBlobFallback(targetUrl, targetFilename, "Background download timed out.");
+    }, 12000);
 
     try {
       chrome.runtime.sendMessage(
@@ -461,41 +580,33 @@
           if (settled) return;
           settled = true;
           clearTimeout(watchdogTimer);
-          resetDownloadState();
 
           const error = chrome.runtime.lastError;
           if (error || !response || !response.ok) {
-            const fallbackOk = triggerDirectDownload(targetUrl, targetFilename);
-            if (fallbackOk) {
-              setStatus(`✓ Download initiated: ${targetFilename}`);
-            } else {
-              const msg = (response && response.error) || (error && error.message) || "Download failed.";
-              setStatus(msg);
-            }
+            const msg = (response && response.error) || (error && error.message) || "";
+            completeBlobFallback(targetUrl, targetFilename, msg);
             return;
           }
 
-          setStatus(`✓ Downloaded: ${response.filename || targetFilename}`);
+          resetDownloadState();
+          setStatus(`✓ Saved: Parul eLearning PDFs/${response.filename || targetFilename}`);
         }
       );
     } catch (sendErr) {
       if (settled) return;
       settled = true;
       clearTimeout(watchdogTimer);
-      const fallbackOk = triggerDirectDownload(targetUrl, targetFilename);
-      resetDownloadState();
-      if (fallbackOk) {
-        setStatus(`✓ Download initiated: ${targetFilename}`);
-      } else {
-        setStatus(`Error: ${sendErr && sendErr.message ? sendErr.message : "Download failed."}`);
-      }
+      completeBlobFallback(targetUrl, targetFilename, sendErr && sendErr.message ? sendErr.message : "");
     }
   }
 
   function handleOutsideInteraction(event) {
     if (!panelOpen || !rootNode) return;
     const path = event.composedPath ? event.composedPath() : [];
-    const isInside = event.target === rootNode || rootNode.contains(event.target) || path.includes(rootNode);
+    const isInside =
+      event.target === rootNode ||
+      (typeof Node !== "undefined" && event.target instanceof Node && rootNode.contains(event.target)) ||
+      path.includes(rootNode);
     if (!isInside) {
       setPanelVisibility(false);
     }
@@ -505,7 +616,11 @@
     if (!panelOpen || !rootNode) return;
     if (event && event.target) {
       const path = event.composedPath ? event.composedPath() : [];
-      if (event.target === rootNode || rootNode.contains(event.target) || path.includes(rootNode)) {
+      if (
+        event.target === rootNode ||
+        (typeof Node !== "undefined" && event.target instanceof Node && rootNode.contains(event.target)) ||
+        path.includes(rootNode)
+      ) {
         return;
       }
     }
@@ -515,6 +630,7 @@
   function handleEscapeKey(event) {
     if (event.key === "Escape" && panelOpen) {
       setPanelVisibility(false);
+      if (hostButton) hostButton.focus();
     }
   }
 
@@ -630,7 +746,8 @@
       @media(prefers-color-scheme:light){.btn-secondary{background:#e2e8f0;color:#0f172a}}
       .btn-secondary:hover{background:rgba(255,255,255,0.16)}
       .empty-card{padding:20px 10px;text-align:center;color:#94a3b8;font-size:12px;line-height:1.5}
-      .status{padding:8px 16px;font-size:11px;color:#38bdf8;background:rgba(56,189,248,0.08);border-top:1px solid rgba(255,255,255,0.06);display:none}
+      .status{padding:8px 16px;font-size:11px;color:#38bdf8;background:rgba(56,189,248,0.08);border-top:1px solid rgba(255,255,255,0.06);overflow-wrap:anywhere;display:none}
+      @media print{:host{display:none !important}}
       @media(prefers-color-scheme:light){.status{background:#eff6ff;color:#1d4ed8;border-top:1px solid #f1f5f9}}
       .creator-box{padding:12px 16px 14px;border-top:1px solid rgba(255,255,255,0.08);background:rgba(0,0,0,0.12)}
       @media(prefers-color-scheme:light){.creator-box{background:#f8fafc;border-top:1px solid #f1f5f9}}
@@ -669,6 +786,7 @@
     wrapper.className = "wrapper";
 
     hostButton = document.createElement("button");
+    hostButton.type = "button";
     hostButton.className = "toggle-btn idle-state";
     hostButton.setAttribute("aria-expanded", "false");
     hostButton.setAttribute("aria-label", "Parul eLearning PDF Download");
@@ -714,6 +832,7 @@
     titleWrap.append(brandTitle, brandAuthor);
 
     const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
     closeBtn.className = "close-btn";
     closeBtn.textContent = "×";
     closeBtn.setAttribute("aria-label", "Close");
@@ -744,11 +863,13 @@
     actionRow.className = "action-row";
 
     downloadBtn = document.createElement("button");
+    downloadBtn.type = "button";
     downloadBtn.className = "btn btn-primary";
     downloadBtn.textContent = "⬇ Download PDF";
     downloadBtn.addEventListener("click", downloadCurrentPdf);
 
     openBtn = document.createElement("button");
+    openBtn.type = "button";
     openBtn.className = "btn btn-secondary";
     openBtn.textContent = "↗ Open in Tab";
     openBtn.addEventListener("click", openCurrentPdf);
@@ -887,17 +1008,10 @@
       const target = event.target;
       if (!target) return;
       const backEl = target.closest ? target.closest("button, .btn, a, [role='button']") : null;
-      if (backEl) {
-        const txt = (backEl.textContent || "").trim().toLowerCase();
-        const aria = (backEl.getAttribute("aria-label") || "").trim().toLowerCase();
-        const title = (backEl.getAttribute("title") || "").trim().toLowerCase();
-        const hasIcon = backEl.querySelector && backEl.querySelector("[class*='arrow-left' i], [class*='arrow_back' i], [class*='chevron-left' i]");
-        if (txt === "← back" || txt === "back" || txt.startsWith("← back") || txt.endsWith("back") ||
-            aria === "back" || aria.includes("back") || title === "back" || title.includes("back") || hasIcon) {
-          setTimeout(checkViewerLifecycle, 30);
-          setTimeout(checkViewerLifecycle, 150);
-          setTimeout(checkViewerLifecycle, 400);
-        }
+      if (isBackControlEl(backEl)) {
+        setTimeout(checkViewerLifecycle, 30);
+        setTimeout(checkViewerLifecycle, 150);
+        setTimeout(checkViewerLifecycle, 400);
       }
     }, true);
 

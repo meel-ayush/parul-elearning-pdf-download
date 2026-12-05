@@ -174,13 +174,39 @@ export function startMockHttpsServer() {
       return;
     }
 
+    if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/classrooms/c6/operating") {
+      const upperPdf =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/66778899-aabb-ccdd-eeff-001122334455-Lecture_5.PDF?Signature=op1";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html>
+<head><title>Elearning Parul University</title></head>
+<body>
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <span>Subjects > 303105201 Operating Systems > Memory Management</span>
+  </nav>
+  <button type="button" id="feedback-btn">Feedback</button>
+  <div id="viewer-area">
+    <header>
+      <button type="button" aria-label="Back">← Back</button>
+      <h2>Virtual Memory Slides</h2>
+      <span>Pdf</span>
+    </header>
+    <canvas width="400" height="500"></canvas>
+    <a href="${upperPdf}">Lecture PDF</a>
+  </div>
+</body>
+</html>`);
+      return;
+    }
+
     if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/viewer.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end("<!doctype html><html><body>Viewer Frame</body></html>");
       return;
     }
 
-    if (host === "edorer-parul-elearning.sgp1.digitaloceanspaces.com" && url.pathname.endsWith(".pdf")) {
+    if (host === "edorer-parul-elearning.sgp1.digitaloceanspaces.com" && url.pathname.toLowerCase().endsWith(".pdf")) {
       res.writeHead(200, {
         "Content-Type": "application/pdf",
         "Content-Length": SAMPLE_PDF.length,

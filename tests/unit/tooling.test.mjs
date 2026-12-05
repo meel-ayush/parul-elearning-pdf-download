@@ -216,12 +216,18 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     tag: "v1.1.0",
     baseRef: "v1.0.0",
     sha: "abcdef1234567",
-    changelog: "## What's Changed\n* Sync manifest versions to v1.0.0 by @meel-ayush in #6\n* Fix incognito download by @meel-ayush in #2",
+    changelog:
+      "## What's Changed\n* Sync manifest versions to v1.0.0 by @meel-ayush in https://github.com/o/r/pull/6\n* Fix incognito download by @meel-ayush in https://github.com/o/r/pull/2\n* Add mobile portal by @shuvam-joshi in https://github.com/o/r/pull/1\n\n## New Contributors\n* @meel-ayush made their first contribution in https://github.com/o/r/pull/2\n\n**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
     checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
   });
-  assert.match(stableNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
-  assert.match(stableNotes, /parul-elearning-pdf-download-chrome\.zip/);
+  assert.match(stableNotes, /^\*\*\[Setup Portal →\]\(https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\/\)\*\*/);
+  assert.match(stableNotes, /## Downloads/);
+  assert.match(stableNotes, /releases\/download\/v1\.1\.0\/parul-elearning-pdf-download-chrome\.zip/);
+  assert.match(stableNotes, /Android & iOS \| \[Setup Portal\]/);
+  assert.match(stableNotes, /## Changes since v1\.0\.0/);
   assert.match(stableNotes, /Fix incognito download/);
+  assert.match(stableNotes, /## Contributors[\s\S]*- @meel-ayush[\s\S]*- @shuvam-joshi/);
+  assert.doesNotMatch(stableNotes, /New Contributors|made their first contribution/);
   assert.doesNotMatch(stableNotes, /## What's Changed/);
   assert.doesNotMatch(stableNotes, /Sync manifest versions/);
 
@@ -238,7 +244,8 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     }),
     encoding: "utf8",
   });
-  assert.match(nightlyNotes, /Preview build `v1\.0\.1`/);
+  assert.match(nightlyNotes, /Preview build `v1\.0\.1` from `abcdef1`/);
+  assert.match(nightlyNotes, /compare\/v1\.0\.0\.\.\.v1\.0\.1-pre/);
   assert.match(nightlyNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-ver-"));
@@ -892,6 +899,9 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(path.join(tmp, "docs/ios.html"), mkDoc(`<div id="safariCode">${bmStub}</div><div id="chromeCode">${bmStub}</div>`));
     fs.writeFileSync(path.join(tmp, "docs/privacy.html"), mkDoc("ok"));
     validateDocsAndBookmarklets(tmp);
+    fs.writeFileSync(path.join(tmp, "docs/privacy.html"), mkDoc('<a href="https://example.com" target="_blank">ext</a>'));
+    assert.throws(() => validateDocsAndBookmarklets(tmp), /rel="noopener noreferrer"/);
+    fs.writeFileSync(path.join(tmp, "docs/privacy.html"), mkDoc("ok"));
     fs.writeFileSync(path.join(tmp, "README.md"), "root\n");
     const indexHtml = fs.readFileSync(path.join(tmp, "docs/index.html"), "utf8");
     fs.writeFileSync(path.join(tmp, "docs/index.html"), indexHtml.replace("privacy.html", "../README.md"));

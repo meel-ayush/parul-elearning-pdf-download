@@ -51,11 +51,24 @@ function validatePdfUrl(raw) {
   try {
     let url = new URL(raw.trim());
 
-    const fileParam =
-      url.searchParams.get("file") ||
-      url.searchParams.get("pdf") ||
-      url.searchParams.get("url") ||
-      url.searchParams.get("src");
+    const extractWrapper = urlObj => {
+      for (const key of ["file", "pdf", "url", "src"]) {
+        const val = urlObj.searchParams.get(key);
+        if (val) return val;
+      }
+      if (urlObj.hash) {
+        const qi = urlObj.hash.indexOf("?");
+        const qs = qi !== -1 ? urlObj.hash.slice(qi) : urlObj.hash.slice(1);
+        const hp = new URLSearchParams(qs);
+        for (const key of ["file", "pdf", "url", "src"]) {
+          const val = hp.get(key);
+          if (val) return val;
+        }
+      }
+      return "";
+    };
+
+    const fileParam = extractWrapper(url);
     if (fileParam) {
       try {
         const inner = new URL(fileParam, url.origin);
@@ -90,12 +103,15 @@ function sanitizeFilename(text) {
     .replace(/\s+/g, " ")
     .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
     .trim();
-  cleaned = cleaned.replace(/\.pdf$/i, "");
+  cleaned = cleaned
+    .replace(/\.pdf$/i, "")
+    .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
+    .trim();
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) {
     cleaned = cleaned + "_doc";
   }
   if (cleaned.length > 150) {
-    cleaned = cleaned.slice(0, 146).replace(/^[._\-\s]+|[._\-\s]+$/g, "");
+    cleaned = cleaned.slice(0, 146).replace(/^[._\-\s]+|[._\-\s]+$/g, "").trim();
   }
   return (cleaned || "Document") + ".pdf";
 }
@@ -116,6 +132,75 @@ function triggerDownload(options) {
     } catch (e) {
       reject(e);
     }
+  });
+}
+
+function startAndWatchDownload(options, timeoutMs = 2500) {
+  const onChanged = chrome.downloads && chrome.downloads.onChanged;
+  if (!onChanged || typeof onChanged.addListener !== "function") {
+    return triggerDownload(options).then(id => ({ id, ok: true }));
+  }
+  return new Promise((resolve, reject) => {
+    let targetId = null;
+    let settled = false;
+    let timer = null;
+    const buffered = [];
+    const finish = (err, res) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try {
+        onChanged.removeListener(listener);
+      } catch {}
+      if (err) reject(err);
+      else resolve(res);
+    };
+    const inspectDelta = delta => {
+      if (!delta || delta.id !== targetId) return;
+      if (delta.mime && String(delta.mime.current || "").toLowerCase().includes("text/html")) {
+        try {
+          if (typeof chrome.downloads.cancel === "function") {
+            chrome.downloads.cancel(targetId);
+          }
+        } catch {}
+        finish(null, { id: targetId, ok: false, error: "Server returned an HTML page instead of a PDF." });
+        return;
+      }
+      if (delta.state && delta.state.current === "interrupted") {
+        finish(null, {
+          id: targetId,
+          ok: false,
+          error: (delta.error && delta.error.current) || "Download interrupted."
+        });
+        return;
+      }
+      if (
+        (delta.state && delta.state.current === "complete") ||
+        (delta.fileSize && Number(delta.fileSize.current) > 0) ||
+        (delta.totalBytes && Number(delta.totalBytes.current) > 0) ||
+        (delta.bytesReceived && Number(delta.bytesReceived.current) > 0)
+      ) {
+        finish(null, { id: targetId, ok: true });
+      }
+    };
+    const listener = delta => {
+      if (targetId === null) {
+        buffered.push(delta);
+        return;
+      }
+      inspectDelta(delta);
+    };
+    onChanged.addListener(listener);
+    triggerDownload(options).then(
+      id => {
+        targetId = id;
+        for (const d of buffered) inspectDelta(d);
+        if (!settled) {
+          timer = setTimeout(() => finish(null, { id: targetId, ok: true }), timeoutMs);
+        }
+      },
+      err => finish(err)
+    );
   });
 }
 
@@ -159,31 +244,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const finalName = sanitizeFilename(chosenName);
       const subfolderPath = `Parul eLearning PDFs/${finalName}`;
+      const baseOptions = {
+        url: validUrl.href,
+        conflictAction: "uniquify",
+        saveAs: false
+      };
+      if (typeof browser !== "undefined" && sender.tab && sender.tab.incognito === true) {
+        baseOptions.incognito = true;
+      }
 
+      let verdict = null;
+      let startError = null;
       try {
-        const downloadId = await triggerDownload({
-          url: validUrl.href,
-          filename: subfolderPath,
-          conflictAction: "uniquify",
-          saveAs: false
-        });
-        sendResponse({ ok: true, downloadId, filename: finalName });
+        verdict = await startAndWatchDownload({ ...baseOptions, filename: subfolderPath });
       } catch (subfolderErr) {
         try {
-          const fallbackId = await triggerDownload({
-            url: validUrl.href,
-            filename: finalName,
-            conflictAction: "uniquify",
-            saveAs: false
-          });
-          sendResponse({ ok: true, downloadId: fallbackId, filename: finalName });
+          verdict = await startAndWatchDownload({ ...baseOptions, filename: finalName });
         } catch (fallbackErr) {
-          sendResponse({
-            ok: false,
-            error: fallbackErr && fallbackErr.message ? fallbackErr.message : (subfolderErr && subfolderErr.message ? subfolderErr.message : "Download failed.")
-          });
+          startError = fallbackErr && fallbackErr.message
+            ? fallbackErr.message
+            : (subfolderErr && subfolderErr.message ? subfolderErr.message : "Download failed.");
         }
       }
+
+      if (startError || !verdict || typeof verdict.id !== "number") {
+        sendResponse({ ok: false, error: startError || "Download failed." });
+        return;
+      }
+
+      if (!verdict.ok) {
+        sendResponse({ ok: false, error: verdict.error || "Download interrupted." });
+        return;
+      }
+
+      sendResponse({ ok: true, downloadId: verdict.id, filename: finalName });
     } catch (unexpected) {
       sendResponse({
         ok: false,

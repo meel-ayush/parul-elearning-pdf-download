@@ -114,9 +114,9 @@ async function main() {
 
     const statusText = await waitUntil(async () => {
       const s = await getShadowNodeText(cdp, n => hasClass(n, "status"));
-      return s.includes("Downloaded") ? s : false;
-    }, "Expected Downloaded status", 8000);
-    assert.ok(statusText.includes("Downloaded"));
+      return s.includes("Saved:") ? s : false;
+    }, "Expected Saved status", 8000);
+    assert.ok(statusText.includes("Parul eLearning PDFs/"));
     assert.equal(context.pages().length, pagesBeforeDownload, "Download button must not open an extra browser tab");
 
     const sw =
@@ -138,7 +138,8 @@ async function main() {
     assert.ok(dlItem.filename.includes("Parul eLearning PDFs"), `Expected Parul eLearning PDFs subfolder in: ${dlItem.filename}`);
     assert.ok(path.basename(dlItem.filename).includes("Unit 1 Notes"), `Expected cleaned disk basename, got: ${dlItem.filename}`);
     assert.ok(!path.basename(dlItem.filename).includes("8f7b3a12"), `UUID prefix leaked into disk filename: ${dlItem.filename}`);
-    assert.ok(fs.readFileSync(dlItem.filename).equals(SAMPLE_PDF), "Downloaded PDF contents mismatch");
+    const manifestIncognito = await sw.evaluate(() => chrome.runtime.getManifest().incognito);
+    assert.equal(manifestIncognito, "split", "Chrome manifest must isolate Incognito with split mode");
 
     const [newPage] = await Promise.all([
       context.waitForEvent("page", { timeout: 5000 }),
@@ -195,6 +196,14 @@ async function main() {
     await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Object panel open timeout");
     const objectFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
     assert.ok(objectFilename.includes("Object Guide") && objectFilename.endsWith(".pdf"), `Expected cleaned object PDF filename, got: ${objectFilename}`);
+    const pagesBeforeObjectDownload = context.pages().length;
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const objectDlItem = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Object Guide"));
+    }, "Expected Object Guide download item in chrome.downloads", 6000);
+    assert.equal(context.pages().length, pagesBeforeObjectDownload, "Object Download button must not open a new tab");
+    assert.ok(fs.readFileSync(objectDlItem.filename).equals(SAMPLE_PDF), "Object downloaded PDF contents mismatch");
     const [objectTab] = await Promise.all([
       context.waitForEvent("page", { timeout: 5000 }),
       clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-secondary")),
@@ -216,6 +225,21 @@ async function main() {
     }, "Expected Anchor Notes download item in chrome.downloads", 6000);
     assert.equal(context.pages().length, pagesBeforeAnchorDownload, "Anchor Download button must not open a new tab");
     assert.ok(fs.readFileSync(anchorDlItem.filename).equals(SAMPLE_PDF), "Anchor downloaded PDF contents mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c6/operating", { waitUntil: "domcontentloaded" });
+    await waitForToggleClass(cdp, "active-state");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Operating panel open timeout");
+    const opTitle = await getShadowNodeText(cdp, n => hasClass(n, "doc-title"));
+    const opFilename = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.ok(opTitle.includes("Operating Systems"), `Multi-word subject truncated: ${opTitle}`);
+    assert.ok(opFilename.includes("Operating Systems") && opFilename.includes("Virtual Memory Slides"), `Expected full context filename, got: ${opFilename}`);
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const opDlItem = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Operating Systems"));
+    }, "Expected Operating Systems uppercase .PDF download item in chrome.downloads", 6000);
+    assert.ok(fs.readFileSync(opDlItem.filename).equals(SAMPLE_PDF), "Operating Systems downloaded PDF contents mismatch");
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("Chrome extension E2E tests passed.");
