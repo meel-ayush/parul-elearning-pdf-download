@@ -1,0 +1,40 @@
+name: Sync Manifests
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: manifest-sync-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+        run: |
+          if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
+            echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can run manual manifest sync."
+            exit 1
+          fi
+          node scripts/sync-manifests.mjs --mode=manual

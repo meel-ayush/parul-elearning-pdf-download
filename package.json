@@ -1,0 +1,27 @@
+{
+  "name": "parul-elearning-pdf-download",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CI test suite and deterministic extension packager for Parul eLearning PDF Download",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "lint": "node scripts/lint.mjs --all",
+    "test:static": "node scripts/lint.mjs --all",
+    "test:unit": "node --test tests/unit/*.test.mjs",
+    "build:zips": "node scripts/build-zips.mjs",
+    "verify:zips": "node scripts/verify-zips.mjs",
+    "version:sync": "node scripts/version.mjs",
+    "test:e2e:chrome": "node tests/e2e/chrome.mjs",
+    "test:e2e:firefox": "node tests/e2e/firefox.mjs",
+    "test:e2e:safari": "node tests/e2e/safari.mjs",
+    "test:e2e": "npm run test:e2e:chrome && npm run test:e2e:firefox && npm run test:e2e:safari",
+    "test:website": "node tests/website/smoke.mjs",
+    "test": "npm run lint && npm run test:unit && npm run build:zips && npm run verify:zips && npm run test:e2e && npm run test:website"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

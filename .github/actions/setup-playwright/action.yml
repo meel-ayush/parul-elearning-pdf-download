@@ -1,0 +1,71 @@
+name: Setup Playwright Browsers
+description: Install npm dependencies and cached Playwright browsers with OS deps when missing
+
+inputs:
+  browsers:
+    description: Single browser target (chromium, firefox, webkit) or all
+    required: false
+    default: chromium
+
+runs:
+  using: composite
+  steps:
+    - name: Install Node dependencies
+      shell: bash
+      run: npm ci --prefer-offline --no-audit --no-fund
+
+    - name: Detect Runner OS Version
+      id: os-meta
+      shell: bash
+      run: |
+        CODENAME=$(sed -n 's/^VERSION_CODENAME=//p' /etc/os-release 2>/dev/null | tr -d '"' | head -n 1 || true)
+        echo "id=${CODENAME:-$RUNNER_OS}" >> "$GITHUB_OUTPUT"
+
+    - name: Cache Playwright Browsers
+      id: pw-cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ms-playwright
+        key: v5-pw-${{ inputs.browsers }}-${{ steps.os-meta.outputs.id }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+
+    - name: Ensure Playwright Browser binaries and OS dependencies
+      shell: bash
+      env:
+        PW_BROWSERS: ${{ inputs.browsers }}
+        CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: "45000"
+      run: |
+        run_retry() {
+          for attempt in 1 2; do
+            if timeout -k 10 150 "$@"; then
+              return 0
+            fi
+            if [ "$attempt" -eq 2 ]; then
+              return 1
+            fi
+            sleep 3
+          done
+        }
+        TARGETS="$PW_BROWSERS"
+        if [ "$TARGETS" = "all" ]; then
+          TARGETS="chromium firefox webkit"
+        fi
+        DEPS_TARGETS=""
+        for b in $TARGETS; do
+          BIN=$(node -e "process.stdout.write(require('playwright')[process.argv[1]].executablePath())" "$b")
+          if [ "$CACHE_HIT" != "true" ] || [ ! -x "$BIN" ]; then
+            if [ "$b" = "chromium" ]; then
+              run_retry npx playwright install --no-shell chromium
+            else
+              run_retry npx playwright install "$b"
+            fi
+          fi
+          if [ "$b" != "chromium" ]; then
+            DEPS_TARGETS="$DEPS_TARGETS $b"
+          elif ldd "$BIN" 2>/dev/null | grep -q "not found"; then
+            DEPS_TARGETS="$DEPS_TARGETS $b"
+          fi
+        done
+        if [ -n "$DEPS_TARGETS" ]; then
+          run_retry npx playwright install-deps $DEPS_TARGETS
+        fi

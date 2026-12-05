@@ -1,0 +1,74 @@
+name: PR Guard
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: pr-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      OWNER: ${{ github.repository_owner }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+      CHANGED_FILES_COUNT: ${{ github.event.pull_request.changed_files }}
+    steps:
+      - run: |
+          if [ "${PR_AUTHOR,,}" = "${OWNER,,}" ]; then
+            echo "Owner PR authorized."
+            exit 0
+          fi
+
+          RESULT_LINES=$(gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" | CHANGED_FILES_COUNT="$CHANGED_FILES_COUNT" node -e '
+            const fs = require("node:fs");
+            const pages = JSON.parse(fs.readFileSync(0, "utf8"));
+            const expectedCount = Number(process.env.CHANGED_FILES_COUNT || "0");
+            const files = pages.flat();
+            const protectedLower = new Set([
+              "version",
+              "codeowners",
+              "docs/codeowners",
+              ".github/workflows/pr-guard.yml",
+              ".github/codeowners",
+            ]);
+            const norm = p => String(p || "").replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase();
+            const hits = [];
+            for (const f of files) {
+              for (const rawPath of [f.filename, f.previous_filename]) {
+                const p = norm(rawPath);
+                if (protectedLower.has(p) && !hits.includes(p)) {
+                  hits.push(p);
+                }
+              }
+            }
+            const truncated = expectedCount > files.length ? "true" : "false";
+            process.stdout.write(`${hits.join(", ")}\n${truncated}`);
+          ')
+
+          HIT_LIST=$(printf '%s' "$RESULT_LINES" | sed -n '1p')
+          TRUNCATED=$(printf '%s' "$RESULT_LINES" | sed -n '2p')
+
+          if [ -n "$HIT_LIST" ]; then
+            BODY="Closed automatically: only the repository owner (@${OWNER}) may modify protected release/guard files (${HIT_LIST})."
+            gh pr close "$PR_NUMBER" --repo "$REPO" --comment "$BODY"
+            exit 0
+          fi
+
+          if [ "$TRUNCATED" = "true" ]; then
+            BODY="Closed automatically: pull request exceeded verifiable file listing limit without owner review."
+            gh pr close "$PR_NUMBER" --repo "$REPO" --comment "$BODY"
+            exit 0
+          fi
+
+          echo "PR guard passed cleanly for non-owner contributor."

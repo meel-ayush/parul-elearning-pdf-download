@@ -1,0 +1,403 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      chrome: ${{ steps.filter.outputs.chrome }}
+      firefox: ${{ steps.filter.outputs.firefox }}
+      safari: ${{ steps.filter.outputs.safari }}
+      extensions_any: ${{ steps.filter.outputs.extensions_any }}
+      parity: ${{ steps.filter.outputs.parity }}
+      website: ${{ steps.filter.outputs.website }}
+      scripts: ${{ steps.filter.outputs.scripts }}
+      unit: ${{ steps.filter.outputs.unit }}
+      packaging_targets: ${{ steps.filter.outputs.packaging_targets }}
+      e2e_chrome: ${{ steps.filter.outputs.e2e_chrome }}
+      e2e_firefox: ${{ steps.filter.outputs.e2e_firefox }}
+      e2e_safari: ${{ steps.filter.outputs.e2e_safari }}
+      safari_xcode: ${{ steps.filter.outputs.safari_xcode }}
+      e2e_website: ${{ steps.filter.outputs.e2e_website }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - id: filter
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/changes.mjs
+
+  static-checks:
+    needs: changes
+    if: needs.changes.outputs.extensions_any == 'true' || needs.changes.outputs.scripts == 'true' || needs.changes.outputs.website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            VERSION
+            extensions
+            scripts
+            tests
+            docs
+            .github
+            package.json
+            package-lock.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - env:
+          SCOPE_CHROME: ${{ needs.changes.outputs.chrome }}
+          SCOPE_FIREFOX: ${{ needs.changes.outputs.firefox }}
+          SCOPE_SAFARI: ${{ needs.changes.outputs.safari }}
+          SCOPE_PARITY: ${{ needs.changes.outputs.parity }}
+          SCOPE_SCRIPTS: ${{ needs.changes.outputs.scripts }}
+          SCOPE_DOCS: ${{ needs.changes.outputs.website }}
+        run: |
+          flags=""
+          if [ "$SCOPE_CHROME" = "true" ]; then flags="$flags --chrome"; fi
+          if [ "$SCOPE_FIREFOX" = "true" ]; then flags="$flags --firefox"; fi
+          if [ "$SCOPE_SAFARI" = "true" ]; then flags="$flags --safari"; fi
+          if [ "$SCOPE_PARITY" = "true" ]; then flags="$flags --parity"; fi
+          if [ "$SCOPE_SCRIPTS" = "true" ]; then flags="$flags --scripts"; fi
+          if [ "$SCOPE_DOCS" = "true" ]; then flags="$flags --docs"; fi
+          node scripts/lint.mjs $flags
+
+  unit-tests:
+    needs: [changes, static-checks]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.changes.outputs.unit == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /VERSION
+            /extensions/**
+            /scripts/**
+            /tests/unit/**
+            /docs/*.html
+            /.github/**
+            /package.json
+            /package-lock.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - run: npm run test:unit
+
+  package-verify:
+    needs: [changes, static-checks]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.changes.outputs.packaging_targets != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            VERSION
+            extensions
+            scripts
+            package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - env:
+          TARGETS: ${{ needs.changes.outputs.packaging_targets }}
+        run: |
+          node scripts/build-zips.mjs --targets="$TARGETS"
+          node scripts/verify-zips.mjs --targets="$TARGETS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: extension-zips
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          retention-days: 7
+
+  e2e-chrome:
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_chrome == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            extensions/chrome
+            tests/e2e
+            package.json
+            package-lock.json
+            .github/actions
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: ./.github/actions/setup-playwright
+        with:
+          browsers: chromium
+      - run: npm run test:e2e:chrome
+
+  e2e-firefox:
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_firefox == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            extensions/firefox
+            tests/e2e
+            package.json
+            package-lock.json
+            .github/actions
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: ./.github/actions/setup-playwright
+        with:
+          browsers: firefox
+      - run: npm run test:e2e:firefox
+
+  e2e-safari:
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_safari == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            extensions/safari
+            tests/e2e
+            package.json
+            package-lock.json
+            .github/actions
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: ./.github/actions/setup-playwright
+        with:
+          browsers: webkit
+      - run: npm run test:e2e:safari
+
+  safari-xcode:
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.safari_xcode == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            extensions/safari
+      - run: |
+          TMP_XCODE=$(mktemp -d)
+          BUILD_DIR="${TMP_XCODE}/build"
+          xcrun safari-web-extension-converter extensions/safari \
+            --project-location "$TMP_XCODE" \
+            --app-name "ParulPdfDownload" \
+            --bundle-identifier "io.github.meel-ayush.ParulPdfDownload" \
+            --macos-only \
+            --force \
+            --no-open \
+            --no-prompt
+          PROJ=$(find "$TMP_XCODE" -maxdepth 3 -name "*.xcodeproj" -print -quit)
+          SCHEME=$(xcodebuild -project "$PROJ" -list -json | /usr/bin/python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
+          test -n "$PROJ" && test -n "$SCHEME"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+          test -d "${BUILD_DIR}/ParulPdfDownload.app"
+          APPEX="${BUILD_DIR}/ParulPdfDownload Extension.appex"
+          if [ ! -d "$APPEX" ]; then
+            APPEX="${BUILD_DIR}/ParulPdfDownload.app/Contents/PlugIns/ParulPdfDownload Extension.appex"
+          fi
+          test -d "$APPEX"
+          test -f "${APPEX}/Contents/Resources/manifest.json"
+          test -f "${APPEX}/Contents/Resources/content.js"
+
+  website-verify:
+    needs: [changes, static-checks, unit-tests, package-verify]
+    if: |
+      always() &&
+      needs.changes.result == 'success' &&
+      needs.static-checks.result != 'failure' &&
+      needs.static-checks.result != 'cancelled' &&
+      needs.unit-tests.result != 'failure' &&
+      needs.unit-tests.result != 'cancelled' &&
+      needs.package-verify.result != 'failure' &&
+      needs.package-verify.result != 'cancelled' &&
+      needs.changes.outputs.e2e_website == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs
+            tests/website
+            package.json
+            package-lock.json
+            .github/actions
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: ./.github/actions/setup-playwright
+        with:
+          browsers: chromium
+      - run: npm run test:website
+
+  ci-status:
+    needs: [changes, static-checks, unit-tests, package-verify, e2e-chrome, e2e-firefox, e2e-safari, safari-xcode, website-verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - env:
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_STATIC: ${{ needs.static-checks.result }}
+          RES_UNIT: ${{ needs.unit-tests.result }}
+          RES_PKG: ${{ needs.package-verify.result }}
+          RES_E2E_CHROME: ${{ needs.e2e-chrome.result }}
+          RES_E2E_FIREFOX: ${{ needs.e2e-firefox.result }}
+          RES_E2E_SAFARI: ${{ needs.e2e-safari.result }}
+          RES_SAFARI_XCODE: ${{ needs.safari-xcode.result }}
+          RES_WEBSITE: ${{ needs.website-verify.result }}
+        run: |
+          {
+            echo "### CI Pipeline Results"
+            echo ""
+            echo "| Job | Outcome |"
+            echo "| --- | --- |"
+            echo "| changes | ${RES_CHANGES} |"
+            echo "| static-checks | ${RES_STATIC} |"
+            echo "| unit-tests | ${RES_UNIT} |"
+            echo "| package-verify | ${RES_PKG} |"
+            echo "| e2e-chrome | ${RES_E2E_CHROME} |"
+            echo "| e2e-firefox | ${RES_E2E_FIREFOX} |"
+            echo "| e2e-safari | ${RES_E2E_SAFARI} |"
+            echo "| safari-xcode | ${RES_SAFARI_XCODE} |"
+            echo "| website-verify | ${RES_WEBSITE} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$RES_CHANGES" != "success" ]; then
+            echo "Change detection job must succeed ($RES_CHANGES)"
+            exit 1
+          fi
+          for r in "$RES_STATIC" "$RES_UNIT" "$RES_PKG" "$RES_E2E_CHROME" "$RES_E2E_FIREFOX" "$RES_E2E_SAFARI" "$RES_SAFARI_XCODE" "$RES_WEBSITE"; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then
+              echo "Required job did not succeed ($r)"
+              exit 1
+            fi
+          done
+          echo "All applicable CI checks passed."
