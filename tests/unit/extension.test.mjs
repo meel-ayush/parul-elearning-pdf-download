@@ -765,7 +765,7 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
     const raw = fs.readFileSync(contentPath, "utf8");
     const hooked = raw.replace(
       /if\s*\(\s*document\.readyState\s*===\s*"loading"\s*\)/,
-      `globalThis.__uiTest = { downloadCurrentPdf, updateActivePdf, handleScrollClose, setPanelVisibility, getState: () => ({ activePdf, isDownloading }), getUi: () => ({ statusEl, downloadBtn }) };\n  if (document.readyState === "loading")`
+      `globalThis.__uiTest = { downloadCurrentPdf, updateActivePdf, handleScrollClose, setPanelVisibility, getState: () => ({ activePdf, isDownloading }), getUi: () => ({ statusEl, downloadBtn, hostButton, sponsorPillBtn, sponsorTray }) };\n  if (document.readyState === "loading")`
     );
     assert.notEqual(hooked, raw);
 
@@ -805,11 +805,19 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
             this.clicked = true;
           },
           remove() {},
-          classList: {
-            toggle() {},
-            add() {},
-            remove() {},
-          },
+          classList: (() => {
+            const set = new Set();
+            return {
+              toggle(c) {
+                if (set.has(c)) { set.delete(c); return false; }
+                set.add(c);
+                return true;
+              },
+              add(c) { set.add(c); },
+              remove(c) { set.delete(c); },
+              contains(c) { return set.has(c); },
+            };
+          })(),
           attachShadow() {
             return makeNode("shadow");
           },
@@ -910,6 +918,16 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
       assert.match(ctx1.__uiTest.getUi().statusEl.textContent, /Saved: Parul eLearning PDFs\/Operating Systems - Unit 2\.pdf/);
     }
 
+    const ui1 = ctx1.__uiTest.getUi();
+    assert.equal(ui1.hostButton.getAttribute("title"), "Download PDF: Operating Systems - Unit 2.pdf");
+    ctx1.__uiTest.setPanelVisibility(true);
+    assert.equal(ui1.hostButton.getAttribute("title"), "Parul eLearning PDF Download");
+    ui1.sponsorPillBtn.listeners.click();
+    assert.equal(ui1.sponsorTray.classList.contains("open"), true);
+    assert.equal(ui1.sponsorPillBtn.getAttribute("aria-expanded"), "true");
+    ctx1.__uiTest.setPanelVisibility(false);
+    assert.equal(ui1.sponsorTray.classList.contains("open"), false, `${target}: closing panel must collapse sponsor tray`);
+    assert.equal(ui1.sponsorPillBtn.getAttribute("aria-expanded"), "false");
     ctx1.__uiTest.setPanelVisibility(true);
     ctx1.__uiTest.handleScrollClose({ target: globalThis, composedPath: () => [] });
 

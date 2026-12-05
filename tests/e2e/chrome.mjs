@@ -106,6 +106,13 @@ async function main() {
 
     await clickShadowNode(cdp, n => hasClass(n, "pill-sponsor"));
     await waitUntil(async () => await hasClassAsync(cdp, n => hasClass(n, "sponsor-tray"), "open"), "Sponsor tray open timeout");
+    await page.mouse.click(10, 10);
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === true, "Sponsor close-on-outside timeout");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "Sponsor reopen timeout");
+    assert.equal(await hasClassAsync(cdp, n => hasClass(n, "sponsor-tray"), "open"), false, "Sponsor tray must collapse after panel closes");
+    await clickShadowNode(cdp, n => hasClass(n, "pill-sponsor"));
+    await waitUntil(async () => await hasClassAsync(cdp, n => hasClass(n, "sponsor-tray"), "open"), "Sponsor tray second open timeout");
     await clickShadowNode(cdp, n => hasClass(n, "tray-btn-copy"));
     await waitUntil(async () => (await page.evaluate(() => navigator.clipboard.readText())) === "ayushmeel@ptyes", "UPI clipboard copy timeout");
 

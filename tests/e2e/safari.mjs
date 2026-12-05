@@ -151,6 +151,16 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     });
     assert.equal(sponsorInfo.open, true, `${label}: sponsor tray toggle failed`);
     assert.equal(sponsorInfo.upi, "ayushmeel@ptyes", `${label}: unexpected UPI chip text`);
+    await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".close-btn").click();
+      sr.querySelector(".toggle-btn").click();
+    });
+    const sponsorAfterReopen = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      return sr.querySelector(".sponsor-tray").classList.contains("open");
+    });
+    assert.equal(sponsorAfterReopen, false, `${label}: sponsor tray must reset when panel closes`);
 
     const pagesBeforeDl = context.pages().length;
     const [dlEvent] = await Promise.all([

@@ -21,6 +21,9 @@
   let isDownloading = false;
   let resourceBufferCap = 2000;
   let resourceCapApplied = false;
+  let lastIngestedPerfCount = 0;
+  let lastIngestedEntryName = "";
+  let lastIngestedEntryStart = -1;
   const seenDocResources = [];
   const titleToDocUrl = new Map();
   let lastViewerKey = "";
@@ -40,6 +43,8 @@
   let statusEl = null;
   let docCardEl = null;
   let emptyCardEl = null;
+  let sponsorPillBtn = null;
+  let sponsorTray = null;
 
   const SVG_ICON = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`;
 
@@ -586,7 +591,14 @@
     try {
       if (typeof performance === "undefined" || typeof performance.getEntriesByType !== "function") return;
       const entries = performance.getEntriesByType("resource");
-      for (let i = 0; i < entries.length; i++) {
+      const canResume =
+        lastIngestedPerfCount > 0 &&
+        entries.length >= lastIngestedPerfCount &&
+        entries[lastIngestedPerfCount - 1] &&
+        entries[lastIngestedPerfCount - 1].name === lastIngestedEntryName &&
+        entries[lastIngestedPerfCount - 1].startTime === lastIngestedEntryStart;
+      const startIdx = canResume ? lastIngestedPerfCount : 0;
+      for (let i = startIdx; i < entries.length; i++) {
         const entry = entries[i];
         const lower = String(entry && entry.name ? entry.name : "").toLowerCase();
         if (
@@ -597,6 +609,17 @@
         ) {
           recordSeenDocResource(entry.name, entry.startTime);
         }
+      }
+      if (entries.length >= 8000 && typeof performance.clearResourceTimings === "function") {
+        performance.clearResourceTimings();
+        lastIngestedPerfCount = 0;
+        lastIngestedEntryName = "";
+        lastIngestedEntryStart = -1;
+      } else {
+        lastIngestedPerfCount = entries.length;
+        const tail = entries.length > 0 ? entries[entries.length - 1] : null;
+        lastIngestedEntryName = tail && tail.name ? String(tail.name) : "";
+        lastIngestedEntryStart = tail && typeof tail.startTime === "number" ? tail.startTime : -1;
       }
     } catch {}
   }
@@ -823,15 +846,23 @@
     }, 4000);
   }
 
+  function finishDownloadStatus(targetUrl, message) {
+    if (!activePdf || activePdf.url === targetUrl) {
+      setStatus(message);
+    } else if (statusEl && statusEl.textContent === "Starting download...") {
+      setStatus("");
+    }
+  }
+
   async function completeBlobFallback(targetUrl, targetFilename, priorError = "") {
     const blobRes = await triggerBlobDownload(targetUrl, targetFilename);
     resetDownloadState();
     if (blobRes.ok) {
-      setStatus(`✓ Downloaded: ${blobRes.filename || targetFilename}`);
+      finishDownloadStatus(targetUrl, `✓ Downloaded: ${blobRes.filename || targetFilename}`);
       return;
     }
     const reason = priorError || blobRes.error || "Download failed.";
-    setStatus(`${reason} Try 'Open in Tab'.`);
+    finishDownloadStatus(targetUrl, `${reason} Try 'Open in Tab'.`);
   }
 
   function downloadCurrentPdf() {
@@ -887,7 +918,7 @@
           }
 
           resetDownloadState();
-          setStatus(`✓ Saved: Parul eLearning PDFs/${response.filename || targetFilename}`);
+          finishDownloadStatus(targetUrl, `✓ Saved: Parul eLearning PDFs/${response.filename || targetFilename}`);
         }
       );
     } catch (sendErr) {
@@ -949,6 +980,8 @@
       } else {
         panel.classList.add("hidden");
         hostButton.setAttribute("aria-expanded", "false");
+        if (sponsorTray) sponsorTray.classList.remove("open");
+        if (sponsorPillBtn) sponsorPillBtn.setAttribute("aria-expanded", "false");
 
         window.removeEventListener("pointerdown", handleOutsideInteraction, true);
         window.removeEventListener("scroll", handleScrollClose, { capture: true, passive: true });
@@ -965,6 +998,7 @@
     if (activePdf) {
       const label = getDocLabel(activePdf.ext);
       hostButton.className = "toggle-btn active-state";
+      hostButton.setAttribute("title", `Download ${label}: ${activePdf.filename}`);
       btnText.textContent = `Download ${label}`;
       btnText.style.display = "inline";
       if (downloadBtn && !isDownloading) {
@@ -990,6 +1024,7 @@
     } else {
       resetDownloadState();
       hostButton.className = "toggle-btn idle-state";
+      hostButton.setAttribute("title", "Parul eLearning PDF Download");
       btnText.textContent = "";
       btnText.style.display = "none";
 
@@ -1208,9 +1243,10 @@
       return a;
     }
 
-    const sponsorPillBtn = document.createElement("button");
+    sponsorPillBtn = document.createElement("button");
     sponsorPillBtn.className = "pill pill-sponsor";
     sponsorPillBtn.type = "button";
+    sponsorPillBtn.setAttribute("aria-expanded", "false");
     sponsorPillBtn.setAttribute("aria-label", "Toggle Sponsor Options");
     sponsorPillBtn.innerHTML = "❤️ Sponsor";
 
@@ -1220,7 +1256,7 @@
       makePill("LinkedIn ↗", "https://www.linkedin.com/in/ayushmeel", "pill-linkedin")
     );
 
-    const sponsorTray = document.createElement("div");
+    sponsorTray = document.createElement("div");
     sponsorTray.className = "sponsor-tray";
 
     const trayTitle = document.createElement("div");
@@ -1284,7 +1320,8 @@
     sponsorTray.append(trayTitle, trayDesc, upiRow, upiIntentA, trayLinksRow);
 
     sponsorPillBtn.addEventListener("click", () => {
-      sponsorTray.classList.toggle("open");
+      const isOpen = sponsorTray.classList.toggle("open");
+      sponsorPillBtn.setAttribute("aria-expanded", String(isOpen));
     });
 
     creatorBox.append(creatorHeading, creatorPills, sponsorTray);
@@ -1325,8 +1362,10 @@
       if (typeof performance !== "undefined" && typeof performance.addEventListener === "function") {
         performance.addEventListener("resourcetimingbufferfull", () => {
           ingestPerfEntries();
-          resourceBufferCap += 2000;
-          ensureResourceTimingHeadroom();
+          if (resourceBufferCap < 8000) {
+            resourceBufferCap += 2000;
+            ensureResourceTimingHeadroom();
+          }
         });
       }
     } catch {}

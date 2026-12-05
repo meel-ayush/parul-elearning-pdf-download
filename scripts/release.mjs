@@ -211,7 +211,7 @@ export function buildReleaseNotes({
       continue;
     }
     bulletLines.push(trimmed);
-    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9-]+)(?=\s|$)/i);
+    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9_-]+(?:\[bot\])?)(?=\s|$)/i);
     if (authorMatch && authorMatch[1] && !authorMatch[1].toLowerCase().endsWith("[bot]")) {
       const handle = `@${authorMatch[1]}`;
       if (!seenHandles.has(handle.toLowerCase())) {
