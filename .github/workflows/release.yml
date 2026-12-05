@@ -261,6 +261,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -271,6 +272,7 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
+          SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
           VERSION: ${{ needs.plan.outputs.version }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
@@ -286,16 +288,41 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           RELEASE_TARGET="$GITHUB_SHA"
-          SYNC_WARNING=""
+          SYNC_NOTE=""
           if ! git diff --quiet; then
             git add VERSION package.json package-lock.json extensions/*/manifest.json
-            git commit -m "chore(release): prepare $TAG [skip ci]"
-            if git push origin HEAD:main; then
-              RELEASE_TARGET=$(git rev-parse HEAD)
+            if [ -n "${SYNC_TOKEN:-}" ]; then
+              SYNC_BRANCH="chore/sync-manifests-v${VERSION}"
+              git checkout -b "$SYNC_BRANCH"
+              git commit -m "chore(release): sync manifests to ${TAG}"
+              AUTH_B64=$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 -w0)
+              echo "::add-mask::${AUTH_B64}"
+              if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push -f origin "HEAD:refs/heads/${SYNC_BRANCH}"; then
+                EXISTING_PR=$(GH_TOKEN="$SYNC_TOKEN" gh pr list --head "$SYNC_BRANCH" --base main --state open --json number --jq '.[0].number // empty' || true)
+                if [ -z "$EXISTING_PR" ]; then
+                  GH_TOKEN="$SYNC_TOKEN" gh pr create \
+                    --base main \
+                    --head "$SYNC_BRANCH" \
+                    --title "chore(release): sync manifests to ${TAG}" \
+                    --body "Automated post-release manifest sync for ${TAG}. Auto-merges cleanly after \`ci-status\` passes."
+                fi
+                GH_TOKEN="$SYNC_TOKEN" gh pr merge "$SYNC_BRANCH" --auto --squash --delete-branch || true
+                SYNC_NOTE="Opened auto-merge sync PR from \`${SYNC_BRANCH}\` to update main manifests after \`ci-status\` passes."
+              else
+                SYNC_NOTE="Could not push sync branch for v${VERSION}; release ZIPs remain stamped at v${VERSION}."
+              fi
+              git checkout "$GITHUB_SHA"
             else
-              echo "Info: main is protected by branch rules; skipping direct manifest sync push and tagging ${GITHUB_SHA::7}."
-              SYNC_WARNING="Release ZIPs are stamped cleanly at v${VERSION}; checked-in source manifests stayed unchanged because main requires PRs (run 'npm run version:sync ${VERSION}' in a PR if needed)."
-              git reset --hard "$GITHUB_SHA"
+              git commit -m "chore(release): prepare $TAG [skip ci]"
+              GH_B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+              echo "::add-mask::${GH_B64}"
+              if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${GH_B64}" push origin HEAD:main; then
+                RELEASE_TARGET=$(git rev-parse HEAD)
+              else
+                echo "Info: main is protected by branch rules; tagging ${GITHUB_SHA::7}."
+                SYNC_NOTE="Release ZIPs are stamped cleanly at v${VERSION}; main source manifests stay untouched until synced via PR (add \`REPO_SYNC_TOKEN\` in the \`production\` environment for automatic sync PRs, or run \`npm run version:sync ${VERSION}\`)."
+                git reset --hard "$GITHUB_SHA"
+              fi
             fi
           fi
 
@@ -317,9 +344,9 @@ jobs:
 
           {
             echo "### Published Stable Release \`$TAG\`"
-            if [ -n "$SYNC_WARNING" ]; then
+            if [ -n "$SYNC_NOTE" ]; then
               echo ""
-              echo "> **Note:** $SYNC_WARNING"
+              echo "> **Note:** $SYNC_NOTE"
             fi
             echo '```text'
             cat dist/SHA256SUMS.txt
