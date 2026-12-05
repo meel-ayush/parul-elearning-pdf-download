@@ -9,6 +9,7 @@ import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
 import { classifyChangedFiles } from "../../scripts/changes.mjs";
 import { validateDocsAndBookmarklets, validateExtensionTarget, validateReleaseMetadataParity, validateWorkflowAndTooling } from "../../scripts/lint.mjs";
 import {
+  buildReleaseNotes,
   bumpSemVer,
   compareSemVer,
   computeNextPreReleaseVersion,
@@ -203,6 +204,35 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     })
   );
   assert.deepEqual(preCliOut, { baseStableTag: "v1.0.0", nextVersion: "1.0.1", preTag: "v1.0.1-pre" });
+
+  const stableNotes = buildReleaseNotes({
+    mode: "stable",
+    version: "1.1.0",
+    tag: "v1.1.0",
+    baseRef: "v1.0.0",
+    sha: "abcdef1234567",
+    changelog: "- Fix incognito download",
+    checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
+  });
+  assert.match(stableNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
+  assert.match(stableNotes, /parul-elearning-pdf-download-chrome\.zip/);
+  assert.match(stableNotes, /Fix incognito download/);
+
+  const nightlyNotes = execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "format-notes"], {
+    input: JSON.stringify({
+      mode: "nightly",
+      version: "1.0.1",
+      tag: "v1.0.1-pre",
+      baseRef: "v1.0.0",
+      sha: "abcdef1234567",
+      buildDate: "2026-12-05 23:55 IST",
+      changelog: "- Fix fallback (abcdef1)",
+      checksums: "deadbeef  parul-elearning-pdf-download-firefox.zip",
+    }),
+    encoding: "utf8",
+  });
+  assert.match(nightlyNotes, /Preview build `v1\.0\.1`/);
+  assert.match(nightlyNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-ver-"));
   try {
@@ -608,6 +638,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /has-changes/);
   assert.match(releaseYml, /STABLE_PENDING/);
   assert.match(releaseYml, /BEFORE_HAS_VERSION/);
+  assert.match(releaseYml, /format-notes/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PORTAL_URL } from "./config.mjs";
 import { assertValidSemVer } from "./version.mjs";
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
@@ -143,6 +144,57 @@ export function hasMeaningfulReleaseChanges({ rootDir = process.cwd(), diffBase 
   return subjects.some(subject => !subject.startsWith("Sync manifest versions"));
 }
 
+export function buildReleaseNotes({
+  mode = "stable",
+  version,
+  tag,
+  baseRef = "",
+  sha = "",
+  buildDate = "",
+  changelog = "",
+  checksums = "",
+}) {
+  const shortSha = sha ? sha.slice(0, 7) : "";
+  const lines = [];
+  if (mode === "nightly") {
+    lines.push(`# Parul eLearning PDF Download ${tag}`);
+    lines.push("");
+    lines.push(
+      `Preview build \`v${version}\`${buildDate ? ` (${buildDate})` : ""}${shortSha ? ` from commit \`${shortSha}\`` : ""}.`
+    );
+  } else {
+    lines.push(`# Parul eLearning PDF Download ${tag}`);
+    lines.push("");
+    lines.push(
+      `Release \`${tag}\` for Chrome, Edge, Brave, Opera, Firefox, Safari, Android, and iOS.`
+    );
+  }
+  lines.push("");
+  lines.push(`**Live Setup Portal:** ${PORTAL_URL}`);
+  lines.push("");
+  lines.push("### Downloads");
+  lines.push("- `parul-elearning-pdf-download-chrome.zip` — Chrome, Edge, Brave, Opera");
+  lines.push("- `parul-elearning-pdf-download-firefox.zip` — Firefox");
+  lines.push("- `parul-elearning-pdf-download-safari.zip` — Safari (macOS)");
+  lines.push("");
+  lines.push(`### What Changed${baseRef ? ` since ${baseRef}` : ""}`);
+  const cleanChanges = String(changelog || "").trim();
+  if (cleanChanges) {
+    lines.push(cleanChanges);
+  } else {
+    lines.push(mode === "nightly" ? `Preview build from ${shortSha || "main"}.` : `Release ${tag}.`);
+  }
+  const cleanSums = String(checksums || "").trim();
+  if (cleanSums) {
+    lines.push("");
+    lines.push("### SHA-256 Checksums");
+    lines.push("```text");
+    lines.push(cleanSums);
+    lines.push("```");
+  }
+  return lines.join("\n") + "\n";
+}
+
 function readReleasesArg(raw) {
   if (raw === "-") {
     return JSON.parse(fs.readFileSync(0, "utf8") || "[]");
@@ -169,5 +221,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
     const diffBase = process.argv[3] || "";
     const headRef = process.argv[4] || "HEAD";
     process.stdout.write(hasMeaningfulReleaseChanges({ diffBase, headRef }) ? "true" : "false");
+  } else if (mode === "format-notes") {
+    const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+    process.stdout.write(buildReleaseNotes(payload));
   }
 }

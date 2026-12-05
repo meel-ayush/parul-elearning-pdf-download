@@ -206,27 +206,12 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           BUILD_DATE=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M IST')
+          CHANGELOG=""
           if [ -n "$BASE_REF" ] && git rev-parse -q --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
-            CHANGELOG=$(git log --no-merges --oneline "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/ | head -n 30 || true)
-          else
-            CHANGELOG=""
+            CHANGELOG=$(git log --no-merges --format="- %s (%h)" "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/ | head -n 30 || true)
           fi
-          if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="Pre-release build from ${GITHUB_SHA::7}."
-          fi
-          {
-            echo "Automated pre-release \`v${VERSION}\` (${BUILD_DATE}) from \`${GITHUB_SHA::7}\`."
-            echo ""
-            echo "### Changes since ${BASE_REF:-initial}"
-            echo '```text'
-            echo "$CHANGELOG"
-            echo '```'
-            echo ""
-            echo "### SHA-256 Checksums"
-            echo '```text'
-            cat dist/SHA256SUMS.txt
-            echo '```'
-          } > dist/RELEASE_NOTES.md
+          NOTES_JSON=$(node -e 'const fs=require("node:fs");console.log(JSON.stringify({mode:"nightly",version:process.argv[1],tag:process.argv[2],baseRef:process.argv[3],sha:process.argv[4],buildDate:process.argv[5],changelog:process.argv[6],checksums:fs.readFileSync(process.argv[7],"utf8")}));' "$VERSION" "$TAG" "$BASE_REF" "$GITHUB_SHA" "$BUILD_DATE" "$CHANGELOG" "dist/SHA256SUMS.txt")
+          printf '%s' "$NOTES_JSON" | node scripts/release.mjs format-notes > dist/RELEASE_NOTES.md
 
           git tag -f "$TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/$TAG"
@@ -292,6 +277,7 @@ jobs:
           SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
           VERSION: ${{ needs.plan.outputs.version }}
           TAG: ${{ needs.plan.outputs.tag }}
+          BASE_REF: ${{ needs.plan.outputs.base_ref }}
         run: |
           if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
             echo "Blocked: only $GITHUB_REPOSITORY_OWNER can publish stable releases (actor: $GITHUB_ACTOR)."
@@ -314,12 +300,21 @@ jobs:
             rm -f dist/RELEASE_TARGET
           fi
 
+          CHANGELOG=""
+          if [ -n "$BASE_REF" ]; then
+            CHANGELOG=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$RELEASE_TARGET" -f previous_tag_name="$BASE_REF" --jq .body 2>/dev/null || true)
+          else
+            CHANGELOG=$(gh api -X POST "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$RELEASE_TARGET" --jq .body 2>/dev/null || true)
+          fi
+          NOTES_JSON=$(node -e 'const fs=require("node:fs");console.log(JSON.stringify({mode:"stable",version:process.argv[1],tag:process.argv[2],baseRef:process.argv[3],sha:process.argv[4],changelog:process.argv[5],checksums:fs.readFileSync(process.argv[6],"utf8")}));' "$VERSION" "$TAG" "$BASE_REF" "$RELEASE_TARGET" "$CHANGELOG" "dist/SHA256SUMS.txt")
+          printf '%s' "$NOTES_JSON" | node scripts/release.mjs format-notes > dist/RELEASE_NOTES.md
+
           gh release create "$TAG" \
             dist/*.zip \
             dist/SHA256SUMS.txt \
             --target "$RELEASE_TARGET" \
             --title "Parul eLearning PDF Download $TAG" \
-            --generate-notes \
+            --notes-file dist/RELEASE_NOTES.md \
             --latest
 
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
