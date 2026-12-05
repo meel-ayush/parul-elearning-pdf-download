@@ -392,6 +392,17 @@ test("service-worker message handler covers downloads, fallbacks, errors, and ta
     assert.equal(legacyRes.response.ok, true);
     assert.equal(legacyRes.response.filename, "Custom Doc.pdf");
 
+    const s3DispRes = await invokeSwMessage(
+      messageListener,
+      {
+        type: "DOWNLOAD_PARUL_PDF",
+        url: `${pdfUrl.replace(".pdf", "")}?response-content-disposition=${encodeURIComponent('attachment; filename="Encoded_Slides.pptx"')}`,
+      },
+      validSender
+    );
+    assert.equal(s3DispRes.response.ok, true);
+    assert.equal(s3DispRes.response.filename, "Encoded_Slides.pptx");
+
     const derivedRes = await invokeSwMessage(
       messageListener,
       { type: "DOWNLOAD_PARUL_PDF", url: pdfUrl },

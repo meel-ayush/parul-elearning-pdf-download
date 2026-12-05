@@ -345,6 +345,14 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     assert.equal(c7PdfDl.suggestedFilename(), "Applied Physics - Unit 1 - Band Structures.pdf");
     assert.ok(fs.readFileSync(await c7PdfDl.path()).equals(SAMPLE_PDF), `${label}: c7 PDF bytes mismatch`);
 
+    await page.evaluate(() => window.switchToUnit2Pdf());
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".doc-filename")?.textContent?.trim() === "Applied Physics - Unit 2 - Optoelectronics.pdf";
+      });
+    }, `${label}: c7 Unit 2 PDF sequential transition timeout`);
+
     await page.evaluate(() => window.switchToPpt());
     await waitUntil(async () => {
       return await page.evaluate(() => {

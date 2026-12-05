@@ -5,9 +5,9 @@
   if (location.origin !== PORTAL_ORIGIN) return;
   if (document.getElementById("parul-pdf-helper-root")) return;
 
-  const DOC_EXT_RE = /\.(pdf|pptx?)(?:$|[?#&/])/i;
+  const DOC_EXT_RE = /\.(pdf|pptx?)(?:$|[?#&/"';\s])/i;
   const DOC_EXT_TRAILING_RE = /\.(pdf|pptx?)$/i;
-  const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|webm|mov|m4v|ogg|ogv|mp3|wav|m4a|aac|flac|woff2?|ttf|otf|eot|css|m?js|json|map|html?|xml|txt|vtt|srt|docx?|xlsx?|csv|rtf|odt)(?:$|[?#])/i;
+  const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|cur|bmp|avif|heic|tiff?|mp4|webm|mov|m4v|ogg|ogv|mp3|wav|m4a|aac|flac|woff2?|ttf|otf|eot|css|m?js|json|map|html?|xml|txt|vtt|srt|wasm|bin|docx?|xlsx?|csv|rtf|odt)(?:$|[?#])/i;
   const EXT_LABELS = {
     pdf: "PDF",
     ppt: "PPT",
@@ -24,7 +24,9 @@
   const seenDocResources = [];
   const titleToDocUrl = new Map();
   let lastViewerKey = "";
-  let lastViewerChangedAt = 0;
+  let prevActivePdfStartTime = -1;
+  let lastIdleOrNonPdfTime = -1;
+  let transitionBaselineTime = -1;
 
   let rootNode = null;
   let hostButton = null;
@@ -79,9 +81,16 @@
     const clv2 = document.querySelector(".clv2");
     if (!clv2) return null;
     const viewer = clv2.querySelector(".clv2__viewer");
+    const nowTime =
+      typeof performance !== "undefined" && typeof performance.now === "function"
+        ? performance.now()
+        : 0;
     if (!viewer || !isElementVisible(viewer)) {
-      lastViewerKey = "";
-      return { inClv2: true, active: false, mode: "none", viewer: null, titleKey: "", kindText: "" };
+      if (lastViewerKey !== "") {
+        lastIdleOrNonPdfTime = Math.max(lastIdleOrNonPdfTime, nowTime);
+        lastViewerKey = "";
+      }
+      return { inClv2: true, active: false, mode: "none", viewer: null, stateKey: "", kindText: "" };
     }
     const titleEl = viewer.querySelector(".clv2__viewer-title");
     const kindEl = viewer.querySelector(".clv2__viewer-kind");
@@ -95,27 +104,27 @@
           .filter(t => t && !/^subjects$/i.test(t))
       : [];
     const titleKey = [crumbs[0] || "", crumbs[1] || "", titleText].filter(Boolean).join("|").toLowerCase();
-    const stateKey = `${titleKey}|${kindText}|${countText}`;
+    const stateKey = `${titleKey}|${kindText}|${countText}`.toLowerCase();
     if (stateKey !== lastViewerKey) {
+      if (lastViewerKey !== "" || lastIdleOrNonPdfTime >= 0) {
+        transitionBaselineTime = Math.max(prevActivePdfStartTime, lastIdleOrNonPdfTime);
+      }
       lastViewerKey = stateKey;
-      lastViewerChangedAt =
-        typeof performance !== "undefined" && typeof performance.now === "function"
-          ? performance.now()
-          : 0;
     }
     const bodyDoc = viewer.querySelector(".clv2__viewer-body--doc, .clv2__viewer-body--link, .clv2__viewer-body--embed");
     if (bodyDoc && isElementVisible(bodyDoc)) {
-      return { inClv2: true, active: true, mode: "dom", viewer, titleKey, kindText };
+      return { inClv2: true, active: true, mode: "dom", viewer, stateKey, kindText };
     }
     const bodyPdf = viewer.querySelector(".clv2__viewer-body--pdf");
     if (bodyPdf && isElementVisible(bodyPdf)) {
-      return { inClv2: true, active: true, mode: "pdf", viewer, titleKey, kindText };
+      return { inClv2: true, active: true, mode: "pdf", viewer, stateKey, kindText };
     }
     const bodyNonDoc = viewer.querySelector(".clv2__viewer-body--text, .clv2__viewer-body--img, .clv2__viewer-body--video");
     if (bodyNonDoc && isElementVisible(bodyNonDoc)) {
-      return { inClv2: true, active: false, mode: "non-doc", viewer, titleKey, kindText };
+      lastIdleOrNonPdfTime = Math.max(lastIdleOrNonPdfTime, nowTime);
+      return { inClv2: true, active: false, mode: "non-doc", viewer, stateKey, kindText };
     }
-    return { inClv2: true, active: true, mode: "dom", viewer, titleKey, kindText };
+    return { inClv2: true, active: true, mode: "dom", viewer, stateKey, kindText };
   }
 
   function isViewerActive() {
@@ -125,7 +134,17 @@
     }
 
     const path = location.pathname.toLowerCase();
-    if (path === "/classrooms" || path === "/classrooms/" || path === "/dashboard" || path === "/dashboard/") {
+    if (
+      path === "/" ||
+      path === "/classrooms" ||
+      path === "/classrooms/" ||
+      path === "/dashboard" ||
+      path === "/dashboard/" ||
+      path === "/analytics" ||
+      path === "/grades" ||
+      path === "/profile" ||
+      path === "/settings"
+    ) {
       return false;
     }
 
@@ -242,9 +261,34 @@
     return !!resolvePdfCandidate(raw);
   }
 
+  function extractFilenameParamFromUrl(urlObj) {
+    if (!urlObj || !urlObj.searchParams) return "";
+    for (const key of ["response-content-disposition", "content-disposition", "filename", "filename*"]) {
+      const val = urlObj.searchParams.get(key);
+      if (!val) continue;
+      if (key === "filename" || key === "filename*") {
+        const cleaned = val.replace(/^UTF-8''/i, "").trim();
+        try { return decodeURIComponent(cleaned); } catch { return cleaned; }
+      }
+      const m = val.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+      if (m && m[1]) {
+        try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
+      }
+    }
+    return "";
+  }
+
   function getDocExtension(rawUrl, viewerKind = "") {
     if (typeof rawUrl === "string" && rawUrl) {
       let decoded = rawUrl.trim();
+      try {
+        const parsed = new URL(decoded);
+        const paramName = extractFilenameParamFromUrl(parsed);
+        if (paramName) {
+          const pMatch = paramName.match(DOC_EXT_TRAILING_RE) || paramName.match(DOC_EXT_RE);
+          if (pMatch) return pMatch[1].toLowerCase();
+        }
+      } catch {}
       try {
         const disp = decoded.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
         if (disp && disp[1]) {
@@ -497,7 +541,10 @@
       return { ok: true, filename: filename || "Document.pdf" };
     } catch (err) {
       if (timer) clearTimeout(timer);
-      return { ok: false, error: err && err.message ? err.message : "Failed to fetch PDF." };
+      if (err && err.name === "AbortError") {
+        return { ok: false, error: "Download timed out after 15s." };
+      }
+      return { ok: false, error: err && err.message ? err.message : "Failed to fetch file." };
     }
   }
 
@@ -579,12 +626,17 @@
     let rawSlug = `Document.${ext}`;
     try {
       const urlObj = new URL(directUrl);
-      const dispMatch = urlObj.search.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
-      if (dispMatch && dispMatch[1]) {
-        rawSlug = decodeURIComponent(dispMatch[1]);
+      const dispName = extractFilenameParamFromUrl(urlObj);
+      if (dispName) {
+        rawSlug = dispName;
       } else {
-        const rawEnd = decodeURIComponent(urlObj.pathname.split("/").pop() || `Document.${ext}`);
-        rawSlug = rawEnd.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[._\-\s]*/i, "");
+        const dispMatch = urlObj.search.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
+        if (dispMatch && dispMatch[1]) {
+          rawSlug = decodeURIComponent(dispMatch[1]);
+        } else {
+          const rawEnd = decodeURIComponent(urlObj.pathname.split("/").pop() || `Document.${ext}`);
+          rawSlug = rawEnd.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[._\-\s]*/i, "");
+        }
       }
     } catch {}
 
@@ -599,6 +651,10 @@
       activePdf.ext === ext
     ) {
       return false;
+    }
+
+    if (activePdf && activePdf.url !== directUrl && !isDownloading) {
+      setStatus("");
     }
 
     activePdf = {
@@ -681,26 +737,33 @@
       }
 
       if (!candidateUrl && clv2State.mode === "pdf") {
+        let matchedEntry = null;
         for (let i = seenDocResources.length - 1; i >= 0; i--) {
-          if (seenDocResources[i].startTime >= lastViewerChangedAt - 20) {
-            candidateUrl = seenDocResources[i].url;
+          if (seenDocResources[i].startTime > transitionBaselineTime) {
+            matchedEntry = seenDocResources[i];
             break;
           }
         }
-        if (candidateUrl && clv2State.titleKey) {
-          titleToDocUrl.set(clv2State.titleKey, candidateUrl);
-          if (titleToDocUrl.size > 100) {
-            const oldestKey = titleToDocUrl.keys().next().value;
-            titleToDocUrl.delete(oldestKey);
+        if (matchedEntry) {
+          candidateUrl = matchedEntry.url;
+          prevActivePdfStartTime = Math.max(prevActivePdfStartTime, matchedEntry.startTime);
+          if (clv2State.stateKey) {
+            titleToDocUrl.set(clv2State.stateKey, candidateUrl);
+            if (titleToDocUrl.size > 100) {
+              const oldestKey = titleToDocUrl.keys().next().value;
+              titleToDocUrl.delete(oldestKey);
+            }
           }
         }
-        if (!candidateUrl && clv2State.titleKey && titleToDocUrl.has(clv2State.titleKey)) {
-          candidateUrl = titleToDocUrl.get(clv2State.titleKey);
+        if (!candidateUrl && clv2State.stateKey && titleToDocUrl.has(clv2State.stateKey)) {
+          candidateUrl = titleToDocUrl.get(clv2State.stateKey);
         }
         if (!candidateUrl && titleToDocUrl.size === 0 && seenDocResources.length > 0) {
-          candidateUrl = seenDocResources[seenDocResources.length - 1].url;
-          if (candidateUrl && clv2State.titleKey) {
-            titleToDocUrl.set(clv2State.titleKey, candidateUrl);
+          const fallbackEntry = seenDocResources[seenDocResources.length - 1];
+          candidateUrl = fallbackEntry.url;
+          prevActivePdfStartTime = Math.max(prevActivePdfStartTime, fallbackEntry.startTime);
+          if (candidateUrl && clv2State.stateKey) {
+            titleToDocUrl.set(clv2State.stateKey, candidateUrl);
           }
         }
         if (!candidateUrl) {

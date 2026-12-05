@@ -206,6 +206,8 @@ export function startMockHttpsServer() {
     if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/classrooms/c7/react-spa") {
       const unit1Pdf =
         "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/3db74cdf-c386-47b3-b78c-427734377e1d-unit-1-band-structures.pdf?Signature=spa1";
+      const unit2Pdf =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/4ff606ce-344d-47ea-85e4-28651bdc9eb7-unit-2-optoelectronics.pdf?Signature=spa1b";
       const unit2Pptx =
         "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-optoelectronics.pptx?Signature=spa2";
       const logoPng =
@@ -256,6 +258,21 @@ export function startMockHttpsServer() {
       await fetch(${JSON.stringify(unit1Pdf)}).then(r => r.arrayBuffer());
       return true;
     })();
+    window.switchToUnit2Pdf = async function() {
+      document.getElementById("viewer-slot").innerHTML = \`
+        <div class="clv2__viewer">
+          <header class="clv2__viewer-head">
+            <button type="button" class="clv2__viewer-back" aria-label="Back to topic">← Back</button>
+            <h2 class="clv2__viewer-title">Unit 2 - Optoelectronics</h2>
+            <span class="clv2__viewer-kind">PDF</span>
+            <span class="clv2__viewer-count">2 / 4</span>
+          </header>
+          <div class="clv2__viewer-body clv2__viewer-body--pdf">
+            <div class="fpv"><canvas width="400" height="500"></canvas></div>
+          </div>
+        </div>\`;
+      await fetch(${JSON.stringify(unit2Pdf)}).then(r => r.arrayBuffer());
+    };
     window.switchToPpt = function() {
       document.getElementById("viewer-slot").innerHTML = \`
         <div class="clv2__viewer">

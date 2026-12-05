@@ -1,13 +1,38 @@
 "use strict";
 
 const PORTAL_ORIGIN = "https://elearning.paruluniversity.ac.in";
-const DOC_EXT_RE = /\.(pdf|pptx?)(?:$|[?#&/])/i;
+const DOC_EXT_RE = /\.(pdf|pptx?)(?:$|[?#&/"';\s])/i;
 const DOC_EXT_TRAILING_RE = /\.(pdf|pptx?)$/i;
-const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|webm|mov|m4v|ogg|ogv|mp3|wav|m4a|aac|flac|woff2?|ttf|otf|eot|css|m?js|json|map|html?|xml|txt|vtt|srt|docx?|xlsx?|csv|rtf|odt)(?:$|[?#])/i;
+const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|cur|bmp|avif|heic|tiff?|mp4|webm|mov|m4v|ogg|ogv|mp3|wav|m4a|aac|flac|woff2?|ttf|otf|eot|css|m?js|json|map|html?|xml|txt|vtt|srt|wasm|bin|docx?|xlsx?|csv|rtf|odt)(?:$|[?#])/i;
+
+function extractFilenameParamFromUrl(urlObj) {
+  if (!urlObj || !urlObj.searchParams) return "";
+  for (const key of ["response-content-disposition", "content-disposition", "filename", "filename*"]) {
+    const val = urlObj.searchParams.get(key);
+    if (!val) continue;
+    if (key === "filename" || key === "filename*") {
+      const cleaned = val.replace(/^UTF-8''/i, "").trim();
+      try { return decodeURIComponent(cleaned); } catch { return cleaned; }
+    }
+    const m = val.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+    if (m && m[1]) {
+      try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
+    }
+  }
+  return "";
+}
 
 function getDocExtension(raw) {
   if (typeof raw !== "string") return "";
   let s = raw.trim();
+  try {
+    const u = new URL(s);
+    const paramName = extractFilenameParamFromUrl(u);
+    if (paramName) {
+      const mParam = paramName.match(DOC_EXT_TRAILING_RE) || paramName.match(DOC_EXT_RE);
+      if (mParam) return mParam[1].toLowerCase();
+    }
+  } catch {}
   try {
     const disp = s.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
     if (disp && disp[1]) {
@@ -256,13 +281,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
-      const urlExt = getDocExtension(validUrl.pathname) || getDocExtension(validUrl.search) || "pdf";
+      const urlExt = getDocExtension(validUrl.href) || "pdf";
       let chosenName = message.filename;
       if (!chosenName) {
         try {
-          const dispMatch = validUrl.search.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
-          if (dispMatch && dispMatch[1]) {
-            chosenName = decodeURIComponent(dispMatch[1]);
+          const dispName = extractFilenameParamFromUrl(validUrl);
+          if (dispName) {
+            chosenName = dispName;
           } else {
             const rawEnd = decodeURIComponent(validUrl.pathname.split("/").pop() || `Document.${urlExt}`);
             chosenName = rawEnd.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[._\-\s]*/i, "");

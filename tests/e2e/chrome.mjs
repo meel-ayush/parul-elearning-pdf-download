@@ -256,6 +256,9 @@ async function main() {
     }, "Expected c7 SPA PDF over >250 buffer download", 6000);
     assert.ok(fs.readFileSync(c7PdfDl.filename).equals(SAMPLE_PDF), "c7 SPA PDF bytes mismatch");
 
+    await page.evaluate(() => window.switchToUnit2Pdf());
+    await waitUntil(async () => (await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"))) === "Applied Physics - Unit 2 - Optoelectronics.pdf", "c7 Unit 2 PDF sequential transition timeout");
+
     await page.evaluate(() => window.switchToPpt());
     await waitUntil(async () => (await getShadowNodeText(cdp, n => hasClass(n, "btn-text"))) === "Download PPT", "c7 PPTX toggle label timeout");
     const c7PptName = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
