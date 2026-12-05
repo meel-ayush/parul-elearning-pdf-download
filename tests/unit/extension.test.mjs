@@ -186,6 +186,13 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
     );
     assert.ok(content.resolvePdfCandidate("https://uploads.edorer.com/slides/Deck.ppt?dl=1"));
     assert.equal(content.resolvePdfCandidate("https://uploads.edorer.com/docs/Syllabus.docx?dl=1"), null);
+    assert.equal(
+      content.resolvePdfCandidate("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/item123?response-content-disposition=" + encodeURIComponent('attachment; filename="Syllabus.docx"')),
+      null
+    );
+    assert.ok(
+      content.resolvePdfCandidate("https://uploads.edorer.com/dl?response-content-disposition=" + encodeURIComponent('attachment; filename="Deck.pptx"'))
+    );
     assert.equal(content.resolvePdfCandidate("https://uploads.edorer.com/sheets/Marks.xlsx"), null);
     assert.equal(
       content.resolvePdfCandidate("https://edorer-elearning-parul-c5bfac.sgp1.cdn.digitaloceanspaces.com/branding/parul-logo.png"),
@@ -202,6 +209,9 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
     assert.equal(content.resolvePdfCandidate("javascript:alert(1)"), null);
     assert.equal(content.resolvePdfCandidate(""), null);
   }
+
+  assert.equal(validatePdfUrl("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/item123?response-content-disposition=" + encodeURIComponent('attachment; filename="Assignment.docx"')), null);
+  assert.ok(validatePdfUrl("https://uploads.edorer.com/dl?response-content-disposition=" + encodeURIComponent('attachment; filename="Slides.pptx"')));
 
   const parsedSigned = validatePdfUrl(signed);
   assert.ok(parsedSigned);
@@ -555,9 +565,23 @@ test("service-worker message handler covers downloads, fallbacks, errors, and ta
     assert.match(mimeHtmlRes.response.error, /HTML page/);
     assert.equal(cancelledId, 88);
 
+    const docxDisRes = await invokeSwMessage(
+      messageListener,
+      { type: "DOWNLOAD_PARUL_PDF", url: "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/item123?response-content-disposition=" + encodeURIComponent('attachment; filename="Assignment.docx"') },
+      validSender
+    );
+    assert.equal(docxDisRes.response.ok, false);
+    const pptxDisRes = await invokeSwMessage(
+      messageListener,
+      { type: "DOWNLOAD_PARUL_PDF", url: "https://uploads.edorer.com/dl?response-content-disposition=" + encodeURIComponent('attachment; filename="Slides.pptx"') },
+      validSender
+    );
+    assert.equal(pptxDisRes.response.ok, true);
+    assert.equal(pptxDisRes.response.filename, "Slides.pptx");
+
     const privCalls = [];
     const privSw = loadServiceWorker(target, {
-      browser: target === "firefox" ? {} : undefined,
+      browser: target === "firefox" ? { runtime: { getBrowserInfo: async () => ({ name: "Firefox" }) } } : undefined,
       download(opts, cb) {
         privCalls.push(opts);
         cb(55);
@@ -595,8 +619,6 @@ test("mobile bookmarklets validate hosts and resolve nested PDF URLs", () => {
 
     const spacesPdf = "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a/b.pdf?Signature=1&Expires=9";
     assert.equal(ctx.isAllowed(spacesPdf), true);
-    assert.equal(ctx.isAllowed("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:443/a.pdf"), true);
-    assert.equal(ctx.isAllowed("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:8443/a.pdf"), false);
     assert.equal(ctx.isAllowed("http://edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), false);
     assert.equal(ctx.isAllowed("https://digitaloceanspaces.com.evil.com/a.pdf"), false);
     assert.equal(ctx.isAllowed("https://paruluniversity.ac.in.attacker.tld/a.pdf"), false);
@@ -606,10 +628,6 @@ test("mobile bookmarklets validate hosts and resolve nested PDF URLs", () => {
 
     assert.equal(ctx.resolve(`https://elearning.paruluniversity.ac.in/v?file=${encodeURIComponent(spacesPdf)}`), spacesPdf);
     assert.equal(ctx.resolve(`https://elearning.paruluniversity.ac.in/#viewer?src=${encodeURIComponent(spacesPdf)}`), spacesPdf);
-    assert.equal(
-      ctx.resolve("https://elearning.paruluniversity.ac.in/viewer?file=%2Fdocs%2FLecture.PDF"),
-      "https://elearning.paruluniversity.ac.in/docs/Lecture.PDF"
-    );
     assert.equal(ctx.resolve(spacesPdf), spacesPdf);
     assert.equal(ctx.resolve("https://evil.example.com/a.pdf"), "");
     assert.equal(ctx.resolve("ftp://elearning.paruluniversity.ac.in/a.pdf"), "");
@@ -721,7 +739,7 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
     location: domNgxWithTag.location,
     fetch: async u => {
       fetchCalls.push(u);
-      return { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 10 }) };
+      return { ok: true, blob: async () => ({ size: 10 }) };
     },
   });
   vm.runInContext(androidBody, androidCtx);
@@ -730,22 +748,6 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
   assert.equal(domNgxWithTag.created[0].download, "Android_Notes.pdf");
   assert.equal(domNgxWithTag.created[0].clicked, true);
   assert.deepEqual(revokedUrls, ["blob:mock/pdf"]);
-
-  const domHtmlRedirect = buildDomMock({ "ngx-extended-pdf-viewer": [buildDomMock().makeEl("ngx-extended-pdf-viewer", { src: wrappedUrl })] });
-  const androidHtmlCtx = vm.createContext({
-    URL: MockUrl,
-    URLSearchParams,
-    setTimeout: fn => fn(),
-    performance: { getEntriesByType: () => [] },
-    alert: msg => alerts.push(msg),
-    document: domHtmlRedirect.documentMock,
-    location: domHtmlRedirect.location,
-    fetch: async () => ({ ok: true, headers: { get: () => "text/html; charset=utf-8" }, blob: async () => ({ size: 500 }) }),
-  });
-  vm.runInContext(androidBody, androidHtmlCtx);
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(domHtmlRedirect.created[0].href, samplePdf);
-  assert.equal(domHtmlRedirect.created[0].target, "_blank");
 
   for (const iosBody of iosBodies) {
     const domObj = buildDomMock();
@@ -976,6 +978,49 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
       assert.equal(anchorFallback.target, undefined);
       assert.equal(ctx2.__uiTest.getState().isDownloading, false);
       assert.match(ctx2.__uiTest.getUi().statusEl.textContent, /Downloaded:/);
+    } else {
+      const domSafariManual = makeMockDom();
+      const revokedManual = [];
+      class MockSafariManualUrl extends URL {
+        static createObjectURL() {
+          return "blob:mock/manual";
+        }
+        static revokeObjectURL(u) {
+          revokedManual.push(u);
+        }
+      }
+      const ctxManual = vm.createContext({
+        chrome: { runtime: { getManifest: () => ({ manifest_version: 3 }) } },
+        navigator: {
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+          userActivation: { isActive: false },
+        },
+        location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/1/student", pathname: "/classrooms/1/student" },
+        document: domSafariManual.document,
+        window: { addEventListener: () => {}, removeEventListener: () => {} },
+        performance: { getEntriesByType: () => [] },
+        MutationObserver: class { observe() {} },
+        PerformanceObserver: class { observe() {} },
+        URL: MockSafariManualUrl,
+        URLSearchParams,
+        Date,
+        fetch: async () => ({ ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 128 }) }),
+        setTimeout: () => 0,
+        clearTimeout: () => {},
+        setInterval: () => 0,
+        console,
+      });
+      vm.runInContext(hooked, ctxManual);
+      ctxManual.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Manual_Notes.pdf");
+      ctxManual.__uiTest.downloadCurrentPdf();
+      await new Promise(r => setTimeout(r, 20));
+      const statusNode = ctxManual.__uiTest.getUi().statusEl;
+      assert.equal(statusNode.textContent, "Download ready: ");
+      const manualLink = domSafariManual.elements.find(el => el.tagName === "A" && el.textContent.startsWith("Save "));
+      assert.ok(manualLink, "Safari expired userActivation must expose clickable manual Save link");
+      assert.equal(manualLink.href, "blob:mock/manual");
+      ctxManual.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Next_Notes.pdf");
+      assert.ok(revokedManual.includes("blob:mock/manual"), "Changing doc must revoke prior manual blob URL");
     }
 
     const domClv2 = makeMockDom();

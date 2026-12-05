@@ -30,6 +30,7 @@
   let prevActivePdfStartTime = -1;
   let lastIdleOrNonPdfTime = -1;
   let transitionBaselineTime = -1;
+  let activeManualBlobUrl = null;
 
   let rootNode = null;
   let hostButton = null;
@@ -69,8 +70,14 @@
   }
 
   function findPortalBackBtn() {
-    const primary = document.querySelector("button[aria-label*='back' i], a[aria-label*='back' i], button.btn-back, button.back-btn, .back-button");
-    if (primary && isElementVisible(primary)) return primary;
+    if (typeof document.querySelectorAll !== "function") return null;
+    const primary = document.querySelectorAll("button[aria-label*='back' i], a[aria-label*='back' i], button.btn-back, button.back-btn, .back-button");
+    for (const el of primary) {
+      const cls = typeof el.className === "string" ? el.className : "";
+      if ((isBackControlEl(el) || /\b(?:btn-back|back-btn|back-button)\b/i.test(cls)) && isElementVisible(el)) {
+        return el;
+      }
+    }
 
     const candidates = document.querySelectorAll("header button, header a, nav button, nav a, .toolbar button, .top-bar button, .header button, button, a, [role='button']");
     for (const el of candidates) {
@@ -212,8 +219,13 @@
     let s = urlObj.search.toLowerCase();
     try { p = decodeURIComponent(p); } catch {}
     try { s = decodeURIComponent(s); } catch {}
-    const hasDocExt = DOC_EXT_RE.test(p) || DOC_EXT_RE.test(s);
-    if (!hasDocExt && NON_DOC_EXT_RE.test(p)) return false;
+    const dispName = extractFilenameParamFromUrl(urlObj);
+    const hasDocExt =
+      DOC_EXT_RE.test(p) ||
+      DOC_EXT_RE.test(s) ||
+      (!!dispName && (DOC_EXT_TRAILING_RE.test(dispName) || DOC_EXT_RE.test(dispName)));
+    if (NON_DOC_EXT_RE.test(p)) return false;
+    if (!hasDocExt && (NON_DOC_EXT_RE.test(s) || (dispName && NON_DOC_EXT_RE.test(dispName)))) return false;
     return hasDocExt || urlObj.hostname.includes("digitaloceanspaces.com");
   }
 
@@ -474,8 +486,16 @@
     return `${base}.${safeExt}`;
   }
 
+  function revokeManualBlobUrl() {
+    if (activeManualBlobUrl) {
+      try { URL.revokeObjectURL(activeManualBlobUrl); } catch {}
+      activeManualBlobUrl = null;
+    }
+  }
+
   function setStatus(msg) {
     if (!statusEl) return;
+    revokeManualBlobUrl();
     if (!msg) {
       statusEl.textContent = "";
       statusEl.style.display = "none";
@@ -530,6 +550,15 @@
         return { ok: false, error: "Downloaded file was empty." };
       }
       const blobUrl = URL.createObjectURL(blob);
+      const isPureSafari =
+        typeof navigator !== "undefined" &&
+        /Safari/i.test(navigator.userAgent || "") &&
+        !/Chrome|Chromium|Edg|OPR|CriOS|FxiOS|Firefox/i.test(navigator.userAgent || "");
+      const activationExpired =
+        isPureSafari &&
+        typeof navigator.userActivation === "object" &&
+        navigator.userActivation !== null &&
+        navigator.userActivation.isActive === false;
       const a = document.createElement("a");
       a.href = blobUrl;
       a.download = filename || "Document.pdf";
@@ -540,6 +569,15 @@
       setTimeout(() => {
         try { a.remove(); } catch {}
       }, 300);
+      if (activationExpired) {
+        setTimeout(() => {
+          if (activeManualBlobUrl === blobUrl) {
+            try { URL.revokeObjectURL(blobUrl); } catch {}
+            activeManualBlobUrl = null;
+          }
+        }, 300000);
+        return { ok: true, filename: filename || "Document.pdf", manualBlobUrl: blobUrl };
+      }
       setTimeout(() => {
         try { URL.revokeObjectURL(blobUrl); } catch {}
       }, 30000);
@@ -858,6 +896,24 @@
     const blobRes = await triggerBlobDownload(targetUrl, targetFilename);
     resetDownloadState();
     if (blobRes.ok) {
+      if (blobRes.manualBlobUrl) {
+        if (!activePdf || activePdf.url === targetUrl) {
+          setStatus("Download ready: ");
+          activeManualBlobUrl = blobRes.manualBlobUrl;
+          const saveLink = document.createElement("a");
+          saveLink.href = blobRes.manualBlobUrl;
+          saveLink.download = blobRes.filename || targetFilename;
+          saveLink.rel = "noopener noreferrer";
+          saveLink.textContent = `Save ${blobRes.filename || targetFilename}`;
+          saveLink.style.color = "inherit";
+          saveLink.style.fontWeight = "700";
+          saveLink.style.textDecoration = "underline";
+          if (statusEl) statusEl.appendChild(saveLink);
+        } else {
+          try { URL.revokeObjectURL(blobRes.manualBlobUrl); } catch {}
+        }
+        return;
+      }
       finishDownloadStatus(targetUrl, `✓ Downloaded: ${blobRes.filename || targetFilename}`);
       return;
     }

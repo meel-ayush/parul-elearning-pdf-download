@@ -207,11 +207,14 @@ export function buildReleaseNotes({
     if (inNewContributors) {
       continue;
     }
+    if (/^<!--[\s\S]*-->$/.test(trimmed)) {
+      continue;
+    }
     if (/^[*-]\s+Sync manifest versions\b/i.test(trimmed)) {
       continue;
     }
     bulletLines.push(trimmed);
-    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9_-]+(?:\[bot\])?)(?=\s|$)/i);
+    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9-]+(?:\[bot\])?)(?=\s+in\s+https?:\/\/|\s*$)/i);
     if (authorMatch && authorMatch[1] && !authorMatch[1].toLowerCase().endsWith("[bot]")) {
       const handle = `@${authorMatch[1]}`;
       if (!seenHandles.has(handle.toLowerCase())) {

@@ -133,8 +133,15 @@ function validatePdfUrl(raw) {
     let s = url.search.toLowerCase();
     try { p = decodeURIComponent(p); } catch {}
     try { s = decodeURIComponent(s); } catch {}
-    const hasDocExt = DOC_EXT_RE.test(p) || DOC_EXT_RE.test(s);
-    if (!hasDocExt && NON_DOC_EXT_RE.test(p)) {
+    const dispName = extractFilenameParamFromUrl(url);
+    const hasDocExt =
+      DOC_EXT_RE.test(p) ||
+      DOC_EXT_RE.test(s) ||
+      (!!dispName && (DOC_EXT_TRAILING_RE.test(dispName) || DOC_EXT_RE.test(dispName)));
+    if (NON_DOC_EXT_RE.test(p)) {
+      return null;
+    }
+    if (!hasDocExt && (NON_DOC_EXT_RE.test(s) || (dispName && NON_DOC_EXT_RE.test(dispName)))) {
       return null;
     }
     if (!hasDocExt && !url.hostname.includes("digitaloceanspaces.com")) {
@@ -304,7 +311,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         conflictAction: "uniquify",
         saveAs: false
       };
-      if (typeof browser !== "undefined" && sender.tab && sender.tab.incognito === true) {
+      const isFirefoxRuntime =
+        typeof browser !== "undefined" &&
+        ((browser.runtime && typeof browser.runtime.getBrowserInfo === "function") ||
+          (typeof navigator !== "undefined" && /Firefox\//i.test(navigator.userAgent || "")));
+      if (isFirefoxRuntime && sender.tab && sender.tab.incognito === true) {
         baseOptions.incognito = true;
       }
 

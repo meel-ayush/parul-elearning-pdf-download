@@ -217,7 +217,7 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     baseRef: "v1.0.0",
     sha: "abcdef1234567",
     changelog:
-      "## What's Changed\n* Sync manifest versions to v1.0.0 by @meel-ayush in https://github.com/o/r/pull/6\n* Bump actions/checkout by @dependabot[bot] in https://github.com/o/r/pull/5\n* Fix incognito download by @meel-ayush in https://github.com/o/r/pull/2\n* Add mobile portal by @shuvam-joshi in https://github.com/o/r/pull/1\n\n## New Contributors\n* @meel-ayush made their first contribution in https://github.com/o/r/pull/2\n\n**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
+      "## What's Changed\n<!-- Release notes generated using configuration -->\n* Sync manifest versions to v1.0.0 by @meel-ayush in https://github.com/o/r/pull/6\n* Bump actions/checkout by @dependabot[bot] in https://github.com/o/r/pull/5\n* Fix PR by @fake in title by @meel-ayush in https://github.com/o/r/pull/3\n* Fix incognito download by @meel-ayush in https://github.com/o/r/pull/2\n* Add mobile portal by @shuvam-joshi in https://github.com/o/r/pull/1\n\n## New Contributors\n* @meel-ayush made their first contribution in https://github.com/o/r/pull/2\n\n**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
     checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
   });
   assert.match(stableNotes, /^\*\*\[Setup Portal →\]\(https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\/\)\*\*/);
@@ -227,10 +227,8 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
   assert.match(stableNotes, /## Changes since v1\.0\.0/);
   assert.match(stableNotes, /Fix incognito download/);
   assert.match(stableNotes, /## Contributors[\s\S]*- @meel-ayush[\s\S]*- @shuvam-joshi/);
-  assert.doesNotMatch(stableNotes, /## Contributors[\s\S]*dependabot/);
-  assert.doesNotMatch(stableNotes, /New Contributors|made their first contribution/);
-  assert.doesNotMatch(stableNotes, /## What's Changed/);
-  assert.doesNotMatch(stableNotes, /Sync manifest versions/);
+  assert.doesNotMatch(stableNotes, /New Contributors|made their first contribution|## What's Changed|Sync manifest versions|<!--/);
+  assert.doesNotMatch(stableNotes, /## Contributors[\s\S]*(?:dependabot|@fake)/);
 
   const nightlyNotes = execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "format-notes"], {
     input: JSON.stringify({
