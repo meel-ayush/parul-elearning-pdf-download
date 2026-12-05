@@ -13,6 +13,7 @@ import {
   compareSemVer,
   computeNextPreReleaseVersion,
   computeRetentionCleanup,
+  hasMeaningfulReleaseChanges,
   resolveStableReleaseTarget,
 } from "../../scripts/release.mjs";
 import { assertValidSemVer, stampManifestJson, syncAllVersions } from "../../scripts/version.mjs";
@@ -604,7 +605,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(manifestSyncYml, /workflow_dispatch:/);
   assert.match(manifestSyncYml, /sync-manifests\.mjs --mode=manual/);
   assert.match(syncManifestsJs, /"--auto",\s*"--squash",\s*"--delete-branch"/);
-  assert.match(releaseYml, /merge-base --is-ancestor/);
+  assert.match(releaseYml, /has-changes/);
   assert.match(releaseYml, /STABLE_PENDING/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
@@ -1087,6 +1088,26 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       false
     );
     assert.equal(postedComments.length, 1);
+
+    execFileSync("git", ["reset", "--hard", baseSha], { cwd: tmpRepo, stdio: "pipe" });
+    fs.writeFileSync(path.join(tmpRepo, "README.md"), "docs update\n");
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "Update README"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), false);
+
+    syncAllVersions("1.1.0", tmpRepo);
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "Sync manifest versions to v1.1.0 (#15)"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), false);
+
+    const manifestAfterSync = JSON.parse(fs.readFileSync(path.join(tmpRepo, "extensions/chrome/manifest.json"), "utf8"));
+    manifestAfterSync.incognito = "split";
+    fs.writeFileSync(path.join(tmpRepo, "extensions/chrome/manifest.json"), JSON.stringify(manifestAfterSync, null, 2));
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "Enable Chrome split incognito mode"], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), true);
+    const futureHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim();
+    assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: futureHead, headRef: baseSha }), false);
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }

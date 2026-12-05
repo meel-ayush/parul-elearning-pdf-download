@@ -1,9 +1,21 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertValidSemVer } from "./version.mjs";
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
+export const RELEASE_WATCH_PATHS = [
+  "VERSION",
+  "extensions/",
+  "scripts/",
+  "tests/",
+  "package.json",
+  "package-lock.json",
+  ".gitattributes",
+  ".github/actions/",
+];
+const SYNC_FILE_RE = /^(?:package(?:-lock)?\.json|extensions\/[^/]+\/manifest\.json)$/;
 
 export function parseSemVer(raw) {
   if (typeof raw !== "string") return null;
@@ -102,6 +114,35 @@ export function computeRetentionCleanup(releases, publishedMode, publishedTag) {
   };
 }
 
+export function hasMeaningfulReleaseChanges({ rootDir = process.cwd(), diffBase = "", headRef = "HEAD", execFn = execFileSync } = {}) {
+  if (!diffBase) return true;
+  try {
+    execFn("git", ["rev-parse", "-q", "--verify", `${diffBase}^{commit}`], { cwd: rootDir, stdio: "pipe" });
+  } catch {
+    return true;
+  }
+  try {
+    execFn("git", ["merge-base", "--is-ancestor", headRef, diffBase], { cwd: rootDir, stdio: "pipe" });
+    return false;
+  } catch {
+  }
+  const diffOut = execFn(
+    "git",
+    ["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", diffBase, headRef, "--", ...RELEASE_WATCH_PATHS],
+    { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  ).trim();
+  const changed = diffOut ? diffOut.split(/\r?\n/).map(s => s.replace(/\\/g, "/")).filter(Boolean) : [];
+  if (changed.length === 0) return false;
+  if (changed.some(file => !SYNC_FILE_RE.test(file))) return true;
+  const logOut = execFn(
+    "git",
+    ["log", "--no-merges", "--format=%s", `${diffBase}..${headRef}`, "--", ...changed],
+    { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }
+  ).trim();
+  const subjects = logOut ? logOut.split(/\r?\n/).filter(Boolean) : [];
+  return subjects.some(subject => !subject.startsWith("Sync manifest versions"));
+}
+
 function readReleasesArg(raw) {
   if (raw === "-") {
     return JSON.parse(fs.readFileSync(0, "utf8") || "[]");
@@ -124,5 +165,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
     const publishedMode = process.argv[4];
     const publishedTag = process.argv[5];
     process.stdout.write(JSON.stringify(computeRetentionCleanup(releases, publishedMode, publishedTag)));
+  } else if (mode === "has-changes") {
+    const diffBase = process.argv[3] || "";
+    const headRef = process.argv[4] || "HEAD";
+    process.stdout.write(hasMeaningfulReleaseChanges({ diffBase, headRef }) ? "true" : "false");
   }
 }

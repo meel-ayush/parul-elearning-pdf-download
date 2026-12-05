@@ -98,14 +98,8 @@ jobs:
             HAS_CHANGES="false"
           elif [ -n "$CURRENT_PRE_SHA" ] && [ "$HEAD_SHA" = "$CURRENT_PRE_SHA" ]; then
             HAS_CHANGES="false"
-          elif [ -n "$DIFF_BASE" ] && git rev-parse -q --verify "${DIFF_BASE}^{commit}" >/dev/null 2>&1; then
-            if git merge-base --is-ancestor HEAD "$DIFF_BASE" 2>/dev/null; then
-              HAS_CHANGES="false"
-            elif ! git diff --quiet "$DIFF_BASE" HEAD -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/; then
-              HAS_CHANGES="true"
-            fi
           else
-            HAS_CHANGES="true"
+            HAS_CHANGES=$(node scripts/release.mjs has-changes "$DIFF_BASE" "$HEAD_SHA")
           fi
 
           if [ "$HAS_CHANGES" = "true" ] || [ "$FORCE_BUILD" = "true" ]; then
