@@ -84,7 +84,7 @@ jobs:
           PRE_TAG=$(printf '%s' "$PRE_INFO" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).preTag)")
           BASE_STABLE=$(printf '%s' "$PRE_INFO" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).baseStableTag)")
 
-          CURRENT_PRE_TAG=$(printf '%s' "$RELEASES_JSON" | node -e "const fs=require('node:fs'),r=JSON.parse(fs.readFileSync(0,'utf8')).filter(x=>!x.isDraft&&x.isPrerelease).sort((a,b)=>new Date(b.publishedAt||0)-new Date(a.publishedAt||0))[0];console.log(r?r.tagName:'');")
+          CURRENT_PRE_TAG=$(printf '%s' "$RELEASES_JSON" | node -e "const fs=require('node:fs'),t=process.argv[1],r=JSON.parse(fs.readFileSync(0,'utf8')).find(x=>!x.isDraft&&x.isPrerelease&&x.tagName===t);console.log(r?r.tagName:'');" "$PRE_TAG")
           CURRENT_PRE_SHA=""
           if [ -n "$CURRENT_PRE_TAG" ]; then
             CURRENT_PRE_SHA=$(git rev-parse -q --verify "refs/tags/${CURRENT_PRE_TAG}^{commit}" 2>/dev/null || echo "")
@@ -234,8 +234,10 @@ jobs:
 
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "nightly" "$TAG")
-          for old_tag in $(printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));console.log([...c.deletePre,...c.deleteStable].join(' '));"); do
-            gh release delete "$old_tag" --yes --cleanup-tag || true
+          printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
+            if [ -n "$old_tag" ]; then
+              gh release delete "$old_tag" --yes --cleanup-tag </dev/null || true
+            fi
           done
 
           {
@@ -307,8 +309,10 @@ jobs:
 
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "stable" "$TAG")
-          for old_tag in $(printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));console.log([...c.deletePre,...c.deleteStable].join(' '));"); do
-            gh release delete "$old_tag" --yes --cleanup-tag || true
+          printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
+            if [ -n "$old_tag" ]; then
+              gh release delete "$old_tag" --yes --cleanup-tag </dev/null || true
+            fi
           done
 
           {

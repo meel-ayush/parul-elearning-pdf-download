@@ -594,6 +594,8 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(prGuardYml, /concurrency:/);
   assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
   assert.match(releaseYml, /refs\/tags\/\$\{TARGET_TAG\}\^\{commit\}/);
+  assert.match(releaseYml, /x\.tagName===t/);
+  assert.match(releaseYml, /gh release delete "\$old_tag" --yes --cleanup-tag <\/dev\/null/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
