@@ -59,7 +59,7 @@ jobs:
         run: |
           git fetch --tags --force origin
           FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
 
           if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REPAIR_STABLE" = "true" ]; }; then
             if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ] && [ "${GITHUB_ACTOR,,}" != "github-actions[bot]" ]; then
@@ -221,7 +221,7 @@ jobs:
               --prerelease
           fi
 
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "nightly" "$TAG")
           printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
             if [ -n "$old_tag" ]; then
@@ -305,7 +305,7 @@ jobs:
             --notes-file dist/RELEASE_NOTES.md \
             --latest
 
-          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
+          RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt)
           CLEANUP=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs cleanup - "stable" "$TAG")
           printf '%s' "$CLEANUP" | node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(0,'utf8'));for(const t of [...c.deletePre,...c.deleteStable])console.log(t);" | while IFS= read -r old_tag; do
             if [ -n "$old_tag" ]; then

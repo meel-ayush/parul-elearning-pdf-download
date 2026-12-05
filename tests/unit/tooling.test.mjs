@@ -652,6 +652,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /repair_stable/);
   assert.match(releaseYml, /--invert-grep/);
   assert.match(releaseYml, /format-notes/);
+  assert.doesNotMatch(releaseYml, /targetCommitish/);
   assert.match(releaseGuardYml, /^permissions:\s*\{\s*\}/m);
   assert.match(releaseGuardYml, /types:\s*\[published,\s*prereleased,\s*released\]/);
   assert.match(releaseGuardYml, /github\.event\.release\.author\.login != 'github-actions\[bot\]'/);
@@ -828,11 +829,11 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
-    fs.writeFileSync(
-      path.join(tmp, ".github/workflows/ci.yml"),
-      "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n"
-    );
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n");
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe inline expression/);
+
+    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - run: gh release list --json tagName,targetCommitish\n");
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Invalid gh release list --json field/);
 
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),

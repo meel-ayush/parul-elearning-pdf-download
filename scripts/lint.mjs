@@ -24,6 +24,7 @@ const BANNED_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini", ".env"]);
 const BANNED_EXTS = new Set([".pem", ".key", ".crx", ".xpi", ".zip"]);
 const OVERBROAD_HOST_PATTERNS = new Set(["<all_urls>", "*://*/*", "https://*/*", "http://*/*", "http://*"]);
 const COMMON_FORBIDDEN_MANIFEST_KEYS = ["browser_action", "page_action", "externally_connectable"];
+const GH_RELEASE_LIST_FIELDS = new Set(["createdAt", "isDraft", "isImmutable", "isLatest", "isPrerelease", "name", "publishedAt", "tagName"]);
 
 const MANIFEST_COMPAT = {
   chrome: {
@@ -533,6 +534,11 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
         !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(nonCommentYaml),
         `Deprecated Node 20 GitHub Action tag in ${rel}`
       );
+      for (const m of nonCommentYaml.matchAll(/\bgh\s+release\s+list\b[^\r\n]*--json\s+([a-zA-Z0-9_,]+)/g)) {
+        for (const field of m[1].split(",").filter(Boolean)) {
+          assert.ok(GH_RELEASE_LIST_FIELDS.has(field), `Invalid gh release list --json field "${field}" in ${rel}`);
+        }
+      }
       const isWorkflow = rel.startsWith(".github/workflows/");
       if (isWorkflow && /\bpull_request_target\b/.test(nonCommentYaml)) {
         assert.ok(
