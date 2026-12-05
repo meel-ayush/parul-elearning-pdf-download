@@ -1087,5 +1087,60 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
     assert.equal(clv2State.ext, "pptx");
     assert.equal(clv2State.filename, "Applied Physics - Unit 2 Slides.pptx");
     assert.equal(ctxClv2.__uiTest.getUi().downloadBtn.textContent, "⬇ Download PPT");
+
+    const domLink = makeMockDom();
+    const linkRoot = domLink.document.createElement("div");
+    const linkViewer = domLink.document.createElement("div");
+    const linkBtn = {
+      tagName: "A",
+      isConnected: true,
+      hidden: false,
+      offsetWidth: 160,
+      offsetHeight: 36,
+      attributes: { href: "https://uploads.edorer.com/slides/9876543210-Guest_Lecture.ppt?token=t1" },
+      getAttribute(k) { return this.attributes[k] || null; },
+    };
+    linkViewer.isConnected = true;
+    linkViewer.offsetWidth = 800;
+    linkViewer.offsetHeight = 600;
+    const linkTitleEl = { textContent: "Guest Lecture" };
+    linkViewer.querySelector = sel => {
+      if (sel === ".clv2__viewer-title") return linkTitleEl;
+      if (sel === ".clv2__viewer-kind") return { textContent: "Presentation" };
+      if (sel === ".clv2__viewer-body--doc, .clv2__viewer-body--link, .clv2__viewer-body--embed") return { isConnected: true, hidden: false, offsetWidth: 800, offsetHeight: 400, getAttribute: () => null };
+      return null;
+    };
+    linkViewer.querySelectorAll = () => [linkBtn];
+    linkRoot.querySelector = sel => {
+      if (sel === ".clv2__viewer") return linkViewer;
+      if (sel === ".clv2__viewer-title") return linkTitleEl;
+      return null;
+    };
+    linkRoot.querySelectorAll = () => [{ textContent: "Subjects" }, { textContent: "Computer Networks" }];
+    domLink.document.querySelector = sel => (sel === ".clv2" ? linkRoot : null);
+    domLink.document.querySelectorAll = () => [];
+    const ctxLink = vm.createContext({
+      chrome: chromeSuccess,
+      location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/c8/student", pathname: "/classrooms/c8/student" },
+      document: domLink.document,
+      window: { addEventListener: () => {}, removeEventListener: () => {} },
+      performance: { now: () => 500, getEntriesByType: () => [], setResourceTimingBufferSize: () => {}, addEventListener: () => {} },
+      MutationObserver: class { observe() {} },
+      PerformanceObserver: class { observe() {} },
+      URL: MockBlobUrl,
+      URLSearchParams,
+      Date,
+      fetch: async () => ({ ok: true, headers: { get: () => "application/vnd.ms-powerpoint" }, blob: async () => ({ size: 64 }) }),
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      console,
+    });
+    vm.runInContext(hooked, ctxLink);
+    const linkState = ctxLink.__uiTest.getState().activePdf;
+    assert.ok(linkState, `${target}: .clv2__viewer-body--link .ppt must activate widget`);
+    assert.equal(linkState.ext, "ppt");
+    assert.equal(linkState.filename, "Computer Networks - Guest Lecture.ppt");
+    assert.equal(ctxLink.__uiTest.getUi().downloadBtn.textContent, "⬇ Download PPT");
   }
 });

@@ -189,7 +189,7 @@
         const nearby = headerContainer.querySelectorAll("span, div, badge, [class*='badge'], [class*='tag']");
         for (const b of nearby) {
           const t = (b.textContent || "").trim().toLowerCase();
-          if (t === "pdf" && isElementVisible(b)) return true;
+          if ((t === "pdf" || t === "ppt" || t === "pptx" || t === "slides") && isElementVisible(b)) return true;
         }
       }
     }
@@ -519,6 +519,7 @@
       return { ok: false, error: "In-page download is unavailable in this browser." };
     }
     let timer = null;
+    let timedOutPhase = "";
     try {
       const parsed = new URL(url);
       const creds = parsed.origin === location.origin ? "include" : "omit";
@@ -528,6 +529,7 @@
         controller = new AbortController();
         fetchOpts.signal = controller.signal;
         timer = setTimeout(() => {
+          timedOutPhase = "headers";
           try { controller.abort(); } catch {}
         }, 15000);
       }
@@ -545,7 +547,17 @@
       if (contentType.includes("text/html")) {
         return { ok: false, error: "Server returned an HTML page instead of the requested document." };
       }
+      if (controller) {
+        timer = setTimeout(() => {
+          timedOutPhase = "body";
+          try { controller.abort(); } catch {}
+        }, 120000);
+      }
       const blob = await response.blob();
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
       if (!blob || blob.size === 0) {
         return { ok: false, error: "Downloaded file was empty." };
       }
@@ -585,7 +597,10 @@
     } catch (err) {
       if (timer) clearTimeout(timer);
       if (err && err.name === "AbortError") {
-        return { ok: false, error: "Download timed out after 15s." };
+        return {
+          ok: false,
+          error: timedOutPhase === "body" ? "Download timed out while receiving file." : "Download timed out after 15s.",
+        };
       }
       return { ok: false, error: err && err.message ? err.message : "Failed to fetch file." };
     }
@@ -1334,12 +1349,14 @@
     copyBtn.className = "tray-btn tray-btn-copy";
     copyBtn.type = "button";
     copyBtn.textContent = "Copy UPI";
+    let copyTimer = null;
     copyBtn.addEventListener("click", () => {
       const id = "ayushmeel@ptyes";
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(id).then(() => {
+          clearTimeout(copyTimer);
           copyBtn.textContent = "Copied! ✨";
-          setTimeout(() => { copyBtn.textContent = "Copy UPI"; }, 2000);
+          copyTimer = setTimeout(() => { copyBtn.textContent = "Copy UPI"; }, 2000);
         }).catch(() => {
           prompt("Copy UPI ID:", id);
         });

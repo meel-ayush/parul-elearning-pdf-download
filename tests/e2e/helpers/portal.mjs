@@ -188,7 +188,7 @@ export function startMockHttpsServer() {
   <nav class="breadcrumb" aria-label="Breadcrumb">
     <span>Subjects > 303105201 Operating Systems > Memory Management</span>
   </nav>
-  <button type="button" id="feedback-btn">Feedback</button>
+  <button type="button" id="feedback-btn" aria-label="Send Feedback">Feedback</button>
   <div id="viewer-area">
     <header>
       <button type="button" aria-label="Back">← Back</button>
