@@ -103,11 +103,14 @@ export function getLastStableReleaseTimeSec({ repo, ghToken, rootDir = ROOT, exe
     try {
       const raw = execFn(
         "gh",
-        ["run", "list", "--repo", repo, "--workflow", "release.yml", "--branch", "main", "--event", "push", "--limit", "1", "--json", "updatedAt"],
+        ["run", "list", "--repo", repo, "--workflow", "release.yml", "--branch", "main", "--limit", "10", "--json", "event,updatedAt"],
         { encoding: "utf8", env: { ...process.env, GH_TOKEN: ghToken }, stdio: ["ignore", "pipe", "pipe"] }
       );
       const runs = JSON.parse(raw || "[]");
-      const tsMs = runs[0]?.updatedAt ? Date.parse(runs[0].updatedAt) : NaN;
+      const match = Array.isArray(runs)
+        ? runs.find(r => !r.event || r.event === "push" || r.event === "workflow_dispatch")
+        : null;
+      const tsMs = match?.updatedAt ? Date.parse(match.updatedAt) : NaN;
       if (Number.isFinite(tsMs)) {
         return Math.floor(tsMs / 1000);
       }
@@ -377,8 +380,8 @@ async function runCli() {
     ghToken,
     repo,
     baseSha,
-    attempts: mode === "release" ? 2 : 1,
-    retryDelayMs: mode === "release" ? 15000 : 0,
+    attempts: mode === "release" || Boolean(syncToken) ? 2 : 1,
+    retryDelayMs: mode === "release" || Boolean(syncToken) ? 15000 : 0,
   });
 
   if (result.status !== "failed") {

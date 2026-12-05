@@ -25,6 +25,24 @@ const BANNED_EXTS = new Set([".pem", ".key", ".crx", ".xpi", ".zip"]);
 const OVERBROAD_HOST_PATTERNS = new Set(["<all_urls>", "*://*/*", "https://*/*", "http://*/*", "http://*"]);
 const COMMON_FORBIDDEN_MANIFEST_KEYS = ["browser_action", "page_action", "externally_connectable"];
 const GH_RELEASE_LIST_FIELDS = new Set(["createdAt", "isDraft", "isImmutable", "isLatest", "isPrerelease", "name", "publishedAt", "tagName"]);
+const GH_RUN_LIST_FIELDS = new Set([
+  "attempt",
+  "conclusion",
+  "createdAt",
+  "databaseId",
+  "displayTitle",
+  "event",
+  "headBranch",
+  "headSha",
+  "name",
+  "number",
+  "startedAt",
+  "status",
+  "updatedAt",
+  "url",
+  "workflowDatabaseId",
+  "workflowName",
+]);
 
 const MANIFEST_COMPAT = {
   chrome: {
@@ -537,6 +555,11 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
       for (const m of nonCommentYaml.matchAll(/\bgh\s+release\s+list\b[^\r\n]*--json\s+([a-zA-Z0-9_,]+)/g)) {
         for (const field of m[1].split(",").filter(Boolean)) {
           assert.ok(GH_RELEASE_LIST_FIELDS.has(field), `Invalid gh release list --json field "${field}" in ${rel}`);
+        }
+      }
+      for (const m of nonCommentYaml.matchAll(/\bgh\s+run\s+list\b[^\r\n]*--json\s+([a-zA-Z0-9_,]+)/g)) {
+        for (const field of m[1].split(",").filter(Boolean)) {
+          assert.ok(GH_RUN_LIST_FIELDS.has(field), `Invalid gh run list --json field "${field}" in ${rel}`);
         }
       }
       const isWorkflow = rel.startsWith(".github/workflows/");
