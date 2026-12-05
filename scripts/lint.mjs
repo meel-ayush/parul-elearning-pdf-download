@@ -5,23 +5,8 @@ import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { REPO_HOMEPAGE, TARGETS } from "./config.mjs";
+import { compareSemVer, parseSemVer } from "./release.mjs";
 import { readVersionFile } from "./version.mjs";
-
-function parseSimpleSemVer(raw) {
-  const m = String(raw || "").trim().match(/^v?(\d+)\.(\d+)\.(\d+)$/i);
-  if (!m) return null;
-  return [Number(m[1]), Number(m[2]), Number(m[3])];
-}
-
-function compareSimpleSemVer(a, b) {
-  const pa = parseSimpleSemVer(a);
-  const pb = parseSimpleSemVer(b);
-  assert.ok(pa && pb, `Invalid SemVer values: ${a}, ${b}`);
-  for (let i = 0; i < 3; i++) {
-    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1;
-  }
-  return 0;
-}
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(path.dirname(SELF_PATH), "..");
@@ -490,7 +475,7 @@ export function validateReleaseMetadataParity(rootDir = ROOT) {
   }
 
   assert.ok(
-    compareSimpleSemVer(version, manifests.chrome.version) >= 0,
+    compareSemVer(version, manifests.chrome.version) >= 0,
     `VERSION (${version}) must not lag behind extension manifests (${manifests.chrome.version})`
   );
 
@@ -510,9 +495,9 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
   const lockPath = path.join(rootDir, "package-lock.json");
   if (fs.existsSync(pkgPath)) {
     const pkg = readJson(pkgPath);
-    assert.ok(parseSimpleSemVer(pkg.version), `Invalid package.json version: ${pkg.version}`);
+    assert.ok(parseSemVer(pkg.version), `Invalid package.json version: ${pkg.version}`);
     assert.ok(
-      compareSimpleSemVer(version, pkg.version) >= 0,
+      compareSemVer(version, pkg.version) >= 0,
       `VERSION (${version}) must not be lower than package.json version (${pkg.version})`
     );
     if (fs.existsSync(lockPath)) {
