@@ -211,12 +211,13 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     tag: "v1.1.0",
     baseRef: "v1.0.0",
     sha: "abcdef1234567",
-    changelog: "- Fix incognito download",
+    changelog: "## What's Changed\n* Fix incognito download by @meel-ayush in #2",
     checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
   });
   assert.match(stableNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
   assert.match(stableNotes, /parul-elearning-pdf-download-chrome\.zip/);
   assert.match(stableNotes, /Fix incognito download/);
+  assert.doesNotMatch(stableNotes, /## What's Changed/);
 
   const nightlyNotes = execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "format-notes"], {
     input: JSON.stringify({

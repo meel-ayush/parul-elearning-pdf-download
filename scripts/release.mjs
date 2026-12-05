@@ -178,7 +178,9 @@ export function buildReleaseNotes({
   lines.push("- `parul-elearning-pdf-download-safari.zip` — Safari (macOS)");
   lines.push("");
   lines.push(`### What Changed${baseRef ? ` since ${baseRef}` : ""}`);
-  const cleanChanges = String(changelog || "").trim();
+  const cleanChanges = String(changelog || "")
+    .trim()
+    .replace(/^##\s+What's Changed\s*\r?\n+/i, "");
   if (cleanChanges) {
     lines.push(cleanChanges);
   } else {
