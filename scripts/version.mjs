@@ -7,10 +7,15 @@ const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(path.dirname(SELF_PATH), "..");
 
 export function assertValidSemVer(ver) {
-  if (typeof ver !== "string" || !/^\d+\.\d+\.\d+$/.test(ver.trim())) {
+  if (typeof ver !== "string") {
     throw new Error(`Invalid SemVer version: ${ver}`);
   }
-  return ver.trim();
+  const trimmed = ver.trim();
+  const match = trimmed.match(/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+  if (!match || match.slice(1).some(part => Number(part) > 65535)) {
+    throw new Error(`Invalid SemVer version: ${ver}`);
+  }
+  return trimmed;
 }
 
 export function readVersionFile(rootDir = ROOT) {

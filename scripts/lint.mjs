@@ -579,7 +579,8 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
         const singleRun = line.match(/^(\s*)(?:-\s+)?run:\s*(.+)$/);
         if (singleRun) {
           const val = singleRun[2].trim();
-          if (val === "|" || val === "|-" || val === ">" || val === ">-") {
+          const indicator = val.replace(/\s+#.*$/, "").trim();
+          if (indicator === "|" || indicator === "|-" || indicator === "|+" || indicator === ">" || indicator === ">-" || indicator === ">+") {
             runBlockIndent = singleRun[1].length;
           } else {
             assert.ok(

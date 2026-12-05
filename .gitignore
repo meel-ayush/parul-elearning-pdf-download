@@ -8,3 +8,6 @@ playwright-report/
 *.tmp
 .DS_Store
 Thumbs.db
+desktop.ini
+.env
+.env.*

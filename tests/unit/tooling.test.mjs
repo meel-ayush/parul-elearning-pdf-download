@@ -210,6 +210,8 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       assert.equal(JSON.parse(fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8")).version, "2.0.0");
     }
     assert.throws(() => assertValidSemVer("2.0"));
+    assert.throws(() => assertValidSemVer("01.0.0"));
+    assert.throws(() => assertValidSemVer("70000.0.0"));
     assert.match(stampManifestJson('{"version":"1.0.0"}', "2.1.0"), /"version": "2.1.0"/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -750,6 +752,12 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       "permissions: {}\nsteps:\n  - run: echo ${{ github.head_ref }}\n"
     );
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe inline expression/);
+
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\nsteps:\n  - run: | # note\n      echo ${{ inputs.bad }}\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
     fs.writeFileSync(path.join(tmp, "VERSION"), "1.1.0\n");
