@@ -159,20 +159,40 @@ export async function attemptManifestSync({
         } catch {
         }
         if (existingPrVersion === version) {
+          let prHealthy = true;
           try {
-            execFn("gh", ["pr", "merge", existingPr, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
-              encoding: "utf8",
-              env: ghSyncEnv,
-              stdio: ["ignore", "pipe", "pipe"],
-            });
+            const prStateRaw = execFn(
+              "gh",
+              ["pr", "view", existingPr, "--repo", repo, "--json", "mergeable,mergeStateStatus,statusCheckRollup"],
+              { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
+            ).trim();
+            if (prStateRaw) {
+              const prState = JSON.parse(prStateRaw);
+              const badStates = new Set(["DIRTY", "BEHIND"]);
+              const hasFailingCheck = Array.isArray(prState.statusCheckRollup) &&
+                prState.statusCheckRollup.some(c => c.conclusion === "FAILURE" || c.conclusion === "TIMED_OUT" || c.conclusion === "CANCELLED");
+              if (prState.mergeable === "CONFLICTING" || badStates.has(prState.mergeStateStatus) || hasFailingCheck) {
+                prHealthy = false;
+              }
+            }
           } catch {
           }
-          return {
-            status: "pr_opened",
-            branch: syncBranch,
-            prNumber: existingPr,
-            note: `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is waiting on CI.`,
-          };
+          if (prHealthy) {
+            try {
+              execFn("gh", ["pr", "merge", existingPr, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+                encoding: "utf8",
+                env: ghSyncEnv,
+                stdio: ["ignore", "pipe", "pipe"],
+              });
+            } catch {
+            }
+            return {
+              status: "pr_opened",
+              branch: syncBranch,
+              prNumber: existingPr,
+              note: `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is waiting on CI.`,
+            };
+          }
         }
       }
     } catch {
@@ -213,9 +233,9 @@ export async function attemptManifestSync({
             env: ghSyncEnv,
             stdio: ["ignore", "pipe", "pipe"],
           });
-          const updateNote = existingPrVersion
+          const updateNote = existingPrVersion && existingPrVersion !== version
             ? `Updated this sync PR from \`v${existingPrVersion}\` to \`${tag}\` after the newer release landed on main.`
-            : `Updated this sync PR to \`${tag}\` after the newer release landed on main.`;
+            : `Refreshed this sync PR to \`${tag}\` on the latest main branch.`;
           execFn("gh", ["pr", "comment", existingAfterPush, "--repo", repo, "--body", updateNote], {
             encoding: "utf8",
             env: ghSyncEnv,

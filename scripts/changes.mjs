@@ -21,7 +21,7 @@ export function classifyChangedFiles(files) {
 
   const website = matches([/^docs\//]);
   const lintScript = matches([/^scripts\/lint\.mjs$/]);
-  const zipScripts = matches([/^scripts\/(zip|build-zips|verify-zips)\.mjs$/]);
+  const zipScripts = matches([/^scripts\/(zip|build-zips|verify-zips)\.mjs$/, /^\.gitattributes$/]);
   const configScript = matches([/^scripts\/config\.mjs$/]);
   const releaseScripts = matches([/^scripts\/(version|release|sync-manifests)\.mjs$/, /^VERSION$/]) || configScript;
   const changesScript = matches([/^scripts\/changes\.mjs$/]);
@@ -32,11 +32,10 @@ export function classifyChangedFiles(files) {
   );
   const e2eAnyTests = e2eHelpers || TARGETS.some(t => perTargetE2eTests[t]);
   const websiteTests = matches([/^tests\/website\//]);
-  const pkg = matches([/^package(-lock)?\.json$/, /^\.gitattributes$/]);
-  const gitattributes = matches([/^\.gitattributes$/]);
+  const pkg = matches([/^package(-lock)?\.json$/]);
   const ciWorkflow = matches([/^\.github\/workflows\/ci\.yml$/]);
   const setupAction = matches([/^\.github\/actions\//]);
-  const releaseWorkflow = matches([/^\.github\/workflows\/(?:release|sync-retry|manifest-sync)\.yml$/]);
+  const releaseWorkflow = matches([/^\.github\/workflows\/(?:release|release-guard|sync-retry|manifest-sync)\.yml$/]);
   const guardGovernance = matches([/^\.github\/workflows\/pr-guard\.yml$/, /^\.github\/CODEOWNERS$/]);
   const ciCore = pkg || ciWorkflow || changesScript;
 
@@ -44,7 +43,7 @@ export function classifyChangedFiles(files) {
   for (const t of TARGETS) {
     out[t] = perTarget[t] || lintScript || releaseScripts || ciCore;
   }
-  out.extensions_any = extensionsAny || releaseScripts || ciCore;
+  out.extensions_any = extensionsAny || lintScript || releaseScripts || ciCore;
   out.parity = extensionsAny || lintScript || releaseScripts || ciCore;
   out.website = website || lintScript || configScript || ciCore;
   out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || ciCore;
@@ -53,7 +52,7 @@ export function classifyChangedFiles(files) {
   for (const t of TARGETS) {
     out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || ciCore;
   }
-  out.safari_xcode = perTarget.safari || ciWorkflow || gitattributes;
+  out.safari_xcode = perTarget.safari || ciWorkflow;
   out.e2e_website = website || websiteTests || setupAction || configScript || ciCore;
   return out;
 }

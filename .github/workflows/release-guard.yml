@@ -1,0 +1,52 @@
+name: Release Guard
+
+on:
+  release:
+    types: [published, prereleased, released]
+
+concurrency:
+  group: release-guard-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  enforce:
+    if: github.event.release.draft != true && github.actor != 'github-actions[bot]' && github.event.release.author.login != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: |
+            VERSION
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_AUTHOR: ${{ github.event.release.author.login }}
+          IS_PRE: ${{ github.event.release.prerelease }}
+        run: |
+          FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
+          EXPECTED_TAG="v${FILE_VERSION}"
+
+          gh release delete "$RELEASE_TAG" --repo "$REPO" --yes --cleanup-tag
+
+          {
+            echo "### Release Guard Action"
+            echo ""
+            echo "Deleted manual non-CI release \`$RELEASE_TAG\` authored by \`@${RELEASE_AUTHOR}\`."
+            echo "The \`VERSION\` file on \`main\` (\`$FILE_VERSION\`) is the single source of truth; official releases are built and published automatically by CI."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$IS_PRE" != "true" ] && ! gh release view "$EXPECTED_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            if [ "${RELEASE_TAG,,}" = "${EXPECTED_TAG,,}" ]; then
+              gh workflow run release.yml --repo "$REPO" --ref main -f repair_stable=true
+              echo "Triggered release.yml repair for missing official release $EXPECTED_TAG." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi

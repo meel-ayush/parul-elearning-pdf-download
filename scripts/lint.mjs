@@ -479,6 +479,16 @@ export function validateReleaseMetadataParity(rootDir = ROOT) {
     `VERSION (${version}) must not lag behind extension manifests (${manifests.chrome.version})`
   );
 
+  const pkgPath = path.join(rootDir, "package.json");
+  if (fs.existsSync(pkgPath)) {
+    const pkg = readJson(pkgPath);
+    assert.equal(
+      pkg.version,
+      manifests.chrome.version,
+      `package.json version (${pkg.version}) must match extension manifest version (${manifests.chrome.version})`
+    );
+  }
+
   for (const size of ["16", "32", "48", "128"]) {
     const chromeIcon = fs.readFileSync(path.join(rootDir, "extensions/chrome", manifests.chrome.icons[size]));
     for (const target of TARGETS.slice(1)) {
@@ -562,7 +572,7 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
             continue;
           }
         }
-        const singleRun = line.match(/^(\s*)(?:-\s+)?run:\s*(.+)$/);
+        const singleRun = line.match(/^(\s*(?:-\s+)?)run:\s*(.+)$/);
         if (singleRun) {
           const val = singleRun[2].trim();
           const indicator = val.replace(/\s+#.*$/, "").trim();

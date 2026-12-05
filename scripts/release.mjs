@@ -56,7 +56,9 @@ export function getPreReleases(releases) {
 
 export function computeNextPreReleaseVersion(releases, fallbackVersion = "1.0.0") {
   const stable = getSortedStableReleases(releases);
-  const base = stable.length > 0 ? stable[0].tagName.replace(/^v/i, "") : fallbackVersion;
+  const stableBase = stable.length > 0 ? stable[0].tagName.replace(/^v/i, "") : "";
+  const cleanFile = parseSemVer(fallbackVersion) ? fallbackVersion.trim().replace(/^v/i, "") : "1.0.0";
+  const base = stableBase && compareSemVer(stableBase, cleanFile) >= 0 ? stableBase : cleanFile;
   const nextVer = bumpSemVer(base, "patch");
   return {
     baseStableTag: stable.length > 0 ? stable[0].tagName : "",
@@ -180,7 +182,11 @@ export function buildReleaseNotes({
   lines.push(`### What Changed${baseRef ? ` since ${baseRef}` : ""}`);
   const cleanChanges = String(changelog || "")
     .trim()
-    .replace(/^##\s+What's Changed\s*\r?\n+/i, "");
+    .replace(/^##\s+What's Changed\s*\r?\n+/i, "")
+    .split(/\r?\n/)
+    .filter(line => !/^[*-]\s+Sync manifest versions\b/i.test(line.trim()))
+    .join("\n")
+    .trim();
   if (cleanChanges) {
     lines.push(cleanChanges);
   } else {

@@ -138,6 +138,11 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       preTag: "v1.0.1-pre",
     }
   );
+  assert.deepEqual(computeNextPreReleaseVersion(running, "1.2.0"), {
+    baseStableTag: "v1.0.0",
+    nextVersion: "1.2.1",
+    preTag: "v1.2.1-pre",
+  });
 
   assert.deepEqual(resolveStableReleaseTarget(running, "1.0.1"), {
     targetVersion: "1.0.1",
@@ -211,13 +216,14 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     tag: "v1.1.0",
     baseRef: "v1.0.0",
     sha: "abcdef1234567",
-    changelog: "## What's Changed\n* Fix incognito download by @meel-ayush in #2",
+    changelog: "## What's Changed\n* Sync manifest versions to v1.0.0 by @meel-ayush in #6\n* Fix incognito download by @meel-ayush in #2",
     checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
   });
   assert.match(stableNotes, /https:\/\/meel-ayush\.github\.io\/parul-elearning-pdf-download\//);
   assert.match(stableNotes, /parul-elearning-pdf-download-chrome\.zip/);
   assert.match(stableNotes, /Fix incognito download/);
   assert.doesNotMatch(stableNotes, /## What's Changed/);
+  assert.doesNotMatch(stableNotes, /Sync manifest versions/);
 
   const nightlyNotes = execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "format-notes"], {
     input: JSON.stringify({
@@ -435,7 +441,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     chrome: true,
     firefox: true,
     safari: true,
-    extensions_any: false,
+    extensions_any: true,
     parity: true,
     website: true,
     scripts: true,
@@ -449,6 +455,8 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
   });
 
   assert.equal(classifyChangedFiles([".github/workflows/release.yml"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/workflows/release-guard.yml"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/workflows/release-guard.yml"]).scripts, true);
   assert.equal(classifyChangedFiles([".github/workflows/sync-retry.yml"]).scripts, true);
   assert.equal(classifyChangedFiles([".github/workflows/manifest-sync.yml"]).unit, true);
   assert.equal(classifyChangedFiles(["scripts/sync-manifests.mjs"]).packaging_targets, "chrome,firefox,safari");
@@ -524,8 +532,9 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     safari_xcode: false,
     e2e_website: false,
   });
-  assert.equal(classifyChangedFiles([".gitattributes"]).safari_xcode, true);
-  assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, true);
+  assert.equal(classifyChangedFiles([".gitattributes"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".gitattributes"]).safari_xcode, false);
+  assert.equal(classifyChangedFiles([".gitattributes"]).e2e_safari, false);
 
   const tmpGit = fs.mkdtempSync(path.join(os.tmpdir(), "parul-git-changes-"));
   try {
@@ -559,6 +568,7 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
 test("CI and Release workflows keep valid change outputs, status gates, and owner protections", () => {
   const ciYml = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const releaseYml = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const releaseGuardYml = fs.readFileSync(path.join(ROOT, ".github/workflows/release-guard.yml"), "utf8");
   const syncRetryYml = fs.readFileSync(path.join(ROOT, ".github/workflows/sync-retry.yml"), "utf8");
   const manifestSyncYml = fs.readFileSync(path.join(ROOT, ".github/workflows/manifest-sync.yml"), "utf8");
   const syncManifestsJs = fs.readFileSync(path.join(ROOT, "scripts/sync-manifests.mjs"), "utf8");
@@ -638,8 +648,16 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(syncManifestsJs, /"--auto",\s*"--squash",\s*"--delete-branch"/);
   assert.match(releaseYml, /has-changes/);
   assert.match(releaseYml, /STABLE_PENDING/);
-  assert.match(releaseYml, /BEFORE_HAS_VERSION/);
+  assert.doesNotMatch(releaseYml, /BEFORE_HAS_VERSION/);
+  assert.match(releaseYml, /repair_stable/);
+  assert.match(releaseYml, /--invert-grep/);
   assert.match(releaseYml, /format-notes/);
+  assert.match(releaseGuardYml, /^permissions:\s*\{\s*\}/m);
+  assert.match(releaseGuardYml, /types:\s*\[published,\s*prereleased,\s*released\]/);
+  assert.match(releaseGuardYml, /github\.event\.release\.author\.login != 'github-actions\[bot\]'/);
+  assert.match(releaseGuardYml, /gh release delete "\$RELEASE_TAG" --repo "\$REPO" --yes --cleanup-tag/);
+  assert.match(releaseGuardYml, /gh workflow run release\.yml/);
+  assert.match(releaseGuardYml, /-f repair_stable=true/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
@@ -824,7 +842,21 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
     fs.writeFileSync(path.join(tmp, "VERSION"), "1.1.0\n");
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
     validateReleaseMetadataParity(tmp);
+    validateWorkflowAndTooling(tmp);
+
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.1.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.1.0", packages: { "": { version: "1.1.0" } } }));
+    assert.throws(() => validateReleaseMetadataParity(tmp), /must match extension manifest version/);
+
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 3\n    steps:\n      - run: |\n          echo \"$MSG\"\n        env:\n          MSG: ${{ github.event.pull_request.title }}\n"
+    );
     validateWorkflowAndTooling(tmp);
 
     fs.writeFileSync(path.join(tmp, "VERSION"), "0.9.0\n");
@@ -975,11 +1007,51 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
         if (cmd === "gh" && args[0] === "api") {
           return Buffer.from(JSON.stringify({ version: "1.1.0" })).toString("base64");
         }
+        if (cmd === "gh" && args[1] === "view") {
+          return JSON.stringify({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", statusCheckRollup: [] });
+        }
         return "";
       },
     });
     assert.equal(sameOpenPrRes.status, "pr_opened");
     assert.equal(pushCountOnSameOpenPr, 0);
+
+    let pushCountOnConflict = 0;
+    let conflictComment = "";
+    const conflictedPrRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "pat_123",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      execFn: (cmd, args, opts) => {
+        if (cmd === "git") {
+          if (args.includes("push")) {
+            pushCountOnConflict++;
+            return "";
+          }
+          return execFileSync(cmd, args, opts);
+        }
+        if (cmd === "gh" && args[1] === "list") return "12";
+        if (cmd === "gh" && args[0] === "api") {
+          return Buffer.from(JSON.stringify({ version: "1.1.0" })).toString("base64");
+        }
+        if (cmd === "gh" && args[1] === "view") {
+          return JSON.stringify({ mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", statusCheckRollup: [] });
+        }
+        if (cmd === "gh" && args[1] === "comment") {
+          conflictComment = args[args.indexOf("--body") + 1];
+          return "";
+        }
+        return "";
+      },
+    });
+    assert.equal(conflictedPrRes.status, "pr_opened");
+    assert.equal(pushCountOnConflict, 1);
+    assert.match(conflictComment, /Refreshed this sync PR/);
+
+    execFileSync("git", ["reset", "--hard", baseSha], { cwd: tmpRepo, stdio: "pipe" });
 
     let editedTitle = "";
     let commentedUpdate = "";

@@ -13,6 +13,10 @@ on:
         description: "Force nightly pre-release rebuild even without code changes"
         type: boolean
         default: false
+      repair_stable:
+        description: "Verify and publish the stable release matching VERSION on main if missing"
+        type: boolean
+        default: false
 
 concurrency:
   group: release-main
@@ -50,33 +54,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           FORCE_BUILD: ${{ inputs.force || 'false' }}
+          REPAIR_STABLE: ${{ inputs.repair_stable || 'false' }}
         run: |
           git fetch --tags --force origin
           FILE_VERSION=$(tr -d ' \t\r\n' < VERSION)
           RELEASES_JSON=$(gh release list --limit 100 --json tagName,isPrerelease,isDraft,publishedAt,targetCommitish)
 
-          if [ "$EVENT_NAME" = "push" ]; then
-            if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
-              echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
+          if [ "$EVENT_NAME" = "push" ] || { [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$REPAIR_STABLE" = "true" ]; }; then
+            if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ] && [ "${GITHUB_ACTOR,,}" != "github-actions[bot]" ]; then
+              echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) or automation can trigger stable releases (got $GITHUB_ACTOR)."
               exit 1
-            fi
-            BEFORE_HAS_VERSION="false"
-            if [ -n "${BEFORE_SHA:-}" ] && ! printf '%s' "$BEFORE_SHA" | grep -qE '^0+$'; then
-              if git cat-file -e "${BEFORE_SHA}:VERSION" >/dev/null 2>&1; then
-                BEFORE_HAS_VERSION="true"
-              fi
-            fi
-            BASELINE_EXISTS=$(printf '%s' "$RELEASES_JSON" | node -e "const fs=require('node:fs'),t='v'+process.argv[1],r=JSON.parse(fs.readFileSync(0,'utf8'));console.log(r.some(x=>!x.isDraft&&!x.isPrerelease&&x.tagName.toLowerCase()===t.toLowerCase())?'true':'false');" "$FILE_VERSION")
-            if [ "$BEFORE_HAS_VERSION" = "false" ] && [ "$BASELINE_EXISTS" = "true" ]; then
-              echo "mode=skip" >> "$GITHUB_OUTPUT"
-              echo "version=" >> "$GITHUB_OUTPUT"
-              echo "tag=" >> "$GITHUB_OUTPUT"
-              echo "base_ref=" >> "$GITHUB_OUTPUT"
-              echo "should_build=false" >> "$GITHUB_OUTPUT"
-              echo "### Release Plan: Skipped (baseline \`v${FILE_VERSION}\` already exists)" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
             fi
             RESOLVED=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs resolve-stable - "$FILE_VERSION")
             TARGET_VER=$(printf '%s' "$RESOLVED" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).targetVersion)")
@@ -208,7 +196,7 @@ jobs:
           BUILD_DATE=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M IST')
           CHANGELOG=""
           if [ -n "$BASE_REF" ] && git rev-parse -q --verify "${BASE_REF}^{commit}" >/dev/null 2>&1; then
-            CHANGELOG=$(git log --no-merges --format="- %s (%h)" "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/ | head -n 30 || true)
+            CHANGELOG=$(git log --no-merges --invert-grep --grep='^Sync manifest versions' --format="- %s (%h)" "${BASE_REF}..HEAD" -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/ | head -n 30 || true)
           fi
           NOTES_JSON=$(node -e 'const fs=require("node:fs");console.log(JSON.stringify({mode:"nightly",version:process.argv[1],tag:process.argv[2],baseRef:process.argv[3],sha:process.argv[4],buildDate:process.argv[5],changelog:process.argv[6],checksums:fs.readFileSync(process.argv[7],"utf8")}));' "$VERSION" "$TAG" "$BASE_REF" "$GITHUB_SHA" "$BUILD_DATE" "$CHANGELOG" "dist/SHA256SUMS.txt")
           printf '%s' "$NOTES_JSON" | node scripts/release.mjs format-notes > dist/RELEASE_NOTES.md
@@ -279,8 +267,8 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
           BASE_REF: ${{ needs.plan.outputs.base_ref }}
         run: |
-          if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
-            echo "Blocked: only $GITHUB_REPOSITORY_OWNER can publish stable releases (actor: $GITHUB_ACTOR)."
+          if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ] && [ "${GITHUB_ACTOR,,}" != "github-actions[bot]" ]; then
+            echo "Blocked: only $GITHUB_REPOSITORY_OWNER or automation can publish stable releases (actor: $GITHUB_ACTOR)."
             exit 1
           fi
 
