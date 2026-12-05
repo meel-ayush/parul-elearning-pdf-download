@@ -728,7 +728,7 @@
           </div>
           <div class="upi-action-row">
             <code class="upi-code">ayushmeel@ptyes</code>
-            <button class="upi-copy-button" onclick="copyUpiId(this)">
+            <button type="button" class="upi-copy-button" onclick="copyUpiId(this)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>Copy UPI ID</span>
             </button>
@@ -784,12 +784,15 @@
   <script>
     function copyUpiId(btn) {
       var id = "ayushmeel@ptyes";
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function() {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = '<span>Copied! ✨</span>';
+        btn._copyTimer = setTimeout(function() { btn.innerHTML = orig; }, 2000);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(id).then(function() {
-          var orig = btn.innerHTML;
-          btn.innerHTML = '<span>Copied! ✨</span>';
-          setTimeout(function() { btn.innerHTML = orig; }, 2000);
-        }).catch(function() {
+        navigator.clipboard.writeText(id).then(showCopied).catch(function() {
           prompt("Copy UPI ID:", id);
         });
       } else {

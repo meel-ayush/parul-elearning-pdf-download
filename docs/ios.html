@@ -319,6 +319,7 @@
     }
     .phone-mockup {
       width: clamp(220px, 18vw, 255px);
+      max-width: 100%;
       aspect-ratio: 1206 / 2622;
       max-height: calc(100vh - 110px);
       background: #000000;
@@ -484,6 +485,8 @@
       border-radius: 20px;
       padding: clamp(20px, 3.5vw, 28px);
       margin-bottom: 24px;
+      min-width: 0;
+      width: 100%;
     }
     .script-box-header {
       display: flex;
@@ -528,6 +531,8 @@
       white-space: nowrap;
       user-select: all;
       -webkit-user-select: all;
+      max-width: 100%;
+      -webkit-overflow-scrolling: touch;
     }
     .alert-banner {
       background: rgba(239, 68, 68, 0.08);
@@ -571,6 +576,9 @@
       border-radius: 5px;
       font-family: 'JetBrains Mono', monospace;
       font-size: 0.82rem;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
     }
     .creator-card {
       background: linear-gradient(135deg, rgba(99, 102, 241, 0.12) 0%, rgba(18, 24, 38, 0.95) 100%);
@@ -867,6 +875,8 @@
       .upi-code { word-break: break-all; min-width: 0; }
       .upkeep-card { padding: 16px 14px; border-radius: 16px; }
       .upkeep-tag { margin-left: 0; margin-top: 4px; }
+      .script-box-header { flex-direction: column; align-items: stretch; }
+      .copy-btn { width: 100%; justify-content: center; }
     }
     @media (max-width: 480px) {
       .creator-pills {
@@ -950,7 +960,7 @@
       </div>
 
       <div class="decision-grid">
-        <div id="cardMethod1" class="decision-card active" onclick="selectMethod(1)">
+        <div id="cardMethod1" class="decision-card active" role="button" tabindex="0" aria-pressed="true" onclick="selectMethod(1)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMethod(1);}">
           <div class="decision-top">
             <span class="decision-tag rec">⭐ Recommended for Safari</span>
             <span class="decision-indicator">Active</span>
@@ -969,7 +979,7 @@
           </div>
         </div>
 
-        <div id="cardMethod2" class="decision-card" onclick="selectMethod(2)">
+        <div id="cardMethod2" class="decision-card" role="button" tabindex="0" aria-pressed="false" onclick="selectMethod(2)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectMethod(2);}">
           <div class="decision-top">
             <span class="decision-tag alt">🌐 Best for Google Chrome</span>
             <span class="decision-indicator">Select</span>
@@ -1092,10 +1102,10 @@
 
     <div id="methodView2" class="method-view">
       <div class="browser-toggle-bar">
-        <button id="btnSafari" class="toggle-btn active" onclick="switchBrowser('safari')">
+        <button id="btnSafari" type="button" class="toggle-btn active" aria-pressed="true" onclick="switchBrowser('safari')">
           🧭 Apple Safari (iOS)
         </button>
-        <button id="btnChrome" class="toggle-btn" onclick="switchBrowser('chrome')">
+        <button id="btnChrome" type="button" class="toggle-btn" aria-pressed="false" onclick="switchBrowser('chrome')">
           🌐 Google Chrome (iOS)
         </button>
       </div>
@@ -1125,7 +1135,7 @@
             <div class="script-box-card">
               <div class="script-box-header">
                 <div class="script-box-title">Safari iOS Script</div>
-                <button id="copySafariBtn" class="copy-btn" onclick="copyCode('safariCode', 'copySafariBtn')">📋 Copy Safari Code</button>
+                <button id="copySafariBtn" type="button" class="copy-btn" onclick="copyCode('safariCode', 'copySafariBtn')">📋 Copy Safari Code</button>
               </div>
               <div id="safariCode" class="code-preview">javascript:(function(){function isAllowed(u){try{var p=new URL(u);if(p.protocol!=="https:"||p.username||p.password)return false;var h=p.hostname.toLowerCase();return(h==="edorer-parul-elearning.sgp1.digitaloceanspaces.com"||(h.startsWith("edorer-")&&h.endsWith(".digitaloceanspaces.com"))||h.endsWith(".digitaloceanspaces.com")||h==="elearning.paruluniversity.ac.in"||h.endsWith(".paruluniversity.ac.in")||h==="edorer.com"||h.endsWith(".edorer.com"))}catch(e){return false}}function resolve(r){if(!r||typeof r!=="string")return"";r=r.trim();try{var p=new URL(r,location.href);var keys=["file","pdf","src","url"];for(var k=0;k<keys.length;k++){var val=p.searchParams.get(keys[k]);if(val&&isAllowed(val))return val}if(p.hash){var hi=p.hash.indexOf("?");var hs=hi!==-1?p.hash.slice(hi):p.hash.slice(1);var hp=new URLSearchParams(hs);for(var j=0;j<keys.length;j++){var hval=hp.get(keys[j]);if(hval&&isAllowed(hval))return hval}}if(isAllowed(p.href)&&(p.pathname.indexOf(".pdf")!==-1||p.pathname.indexOf("viewer")!==-1))return p.href}catch(e){}return""}var url=resolve(location.href);if(!url){var ifrs=document.getElementsByTagName("iframe");for(var i=0;i<ifrs.length;i++){url=resolve(ifrs[i].src||ifrs[i].getAttribute("src")||ifrs[i].getAttribute("data")||"");if(url)break}}if(!url){var ngx=document.getElementsByTagName("ngx-extended-pdf-viewer");if(ngx.length>0)url=resolve(ngx[0].getAttribute("src")||ngx[0].getAttribute("data")||ngx[0].getAttribute("file")||"")}if(!url){var embs=document.getElementsByTagName("embed");for(var j=0;j<embs.length;j++){url=resolve(embs[j].src||"");if(url)break}}if(!url){var objs=document.getElementsByTagName("object");for(var k=0;k<objs.length;k++){url=resolve(objs[k].data||objs[k].getAttribute("data")||"");if(url)break}}if(!url){var anc=document.getElementsByTagName("a");for(var l=0;l<anc.length;l++){var href=anc[l].href||anc[l].getAttribute("href")||"";if(href&&(href.indexOf(".pdf")!==-1||href.indexOf("file=")!==-1)){url=resolve(href);if(url)break}}}if(!url)try{var res=performance.getEntriesByType("resource");for(var m=res.length-1;m>=0;m--){var n=res[m].name;if(n&&(n.indexOf("digitaloceanspaces.com")!==-1||n.indexOf(".pdf")!==-1)){url=resolve(n);if(url)break}}}catch(e){}if(url){try{var a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";(document.body||document.documentElement).appendChild(a);a.click();setTimeout(function(){try{a.remove()}catch(e){}},300)}catch(e){window.open(url,"_blank","noopener,noreferrer")}}else{alert("⚠️ No PDF detected. Please open the lecture document first.")}})();</div>
             </div>
@@ -1188,7 +1198,7 @@
             <div class="script-box-card">
               <div class="script-box-header">
                 <div class="script-box-title">Chrome iOS Script</div>
-                <button id="copyChromeBtn" class="copy-btn" onclick="copyCode('chromeCode', 'copyChromeBtn')">📋 Copy Chrome Code</button>
+                <button id="copyChromeBtn" type="button" class="copy-btn" onclick="copyCode('chromeCode', 'copyChromeBtn')">📋 Copy Chrome Code</button>
               </div>
               <div id="chromeCode" class="code-preview">javascript:(function(){function isAllowed(u){try{var p=new URL(u);if(p.protocol!=="https:"||p.username||p.password)return false;var h=p.hostname.toLowerCase();return(h==="edorer-parul-elearning.sgp1.digitaloceanspaces.com"||(h.startsWith("edorer-")&&h.endsWith(".digitaloceanspaces.com"))||h.endsWith(".digitaloceanspaces.com")||h==="elearning.paruluniversity.ac.in"||h.endsWith(".paruluniversity.ac.in")||h==="edorer.com"||h.endsWith(".edorer.com"))}catch(e){return false}}function resolve(r){if(!r||typeof r!=="string")return"";r=r.trim();try{var p=new URL(r,location.href);var keys=["file","pdf","src","url"];for(var k=0;k<keys.length;k++){var val=p.searchParams.get(keys[k]);if(val&&isAllowed(val))return val}if(p.hash){var hi=p.hash.indexOf("?");var hs=hi!==-1?p.hash.slice(hi):p.hash.slice(1);var hp=new URLSearchParams(hs);for(var j=0;j<keys.length;j++){var hval=hp.get(keys[j]);if(hval&&isAllowed(hval))return hval}}if(isAllowed(p.href)&&(p.pathname.indexOf(".pdf")!==-1||p.pathname.indexOf("viewer")!==-1))return p.href}catch(e){}return""}var url=resolve(location.href);if(!url){var ifrs=document.getElementsByTagName("iframe");for(var i=0;i<ifrs.length;i++){url=resolve(ifrs[i].src||ifrs[i].getAttribute("src")||ifrs[i].getAttribute("data")||"");if(url)break}}if(!url){var ngx=document.getElementsByTagName("ngx-extended-pdf-viewer");if(ngx.length>0)url=resolve(ngx[0].getAttribute("src")||ngx[0].getAttribute("data")||ngx[0].getAttribute("file")||"")}if(!url){var embs=document.getElementsByTagName("embed");for(var j=0;j<embs.length;j++){url=resolve(embs[j].src||"");if(url)break}}if(!url){var objs=document.getElementsByTagName("object");for(var k=0;k<objs.length;k++){url=resolve(objs[k].data||objs[k].getAttribute("data")||"");if(url)break}}if(!url){var anc=document.getElementsByTagName("a");for(var l=0;l<anc.length;l++){var href=anc[l].href||anc[l].getAttribute("href")||"";if(href&&(href.indexOf(".pdf")!==-1||href.indexOf("file=")!==-1)){url=resolve(href);if(url)break}}}if(!url)try{var res=performance.getEntriesByType("resource");for(var m=res.length-1;m>=0;m--){var n=res[m].name;if(n&&(n.indexOf("digitaloceanspaces.com")!==-1||n.indexOf(".pdf")!==-1)){url=resolve(n);if(url)break}}}catch(e){}if(url){try{var a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";(document.body||document.documentElement).appendChild(a);a.click();setTimeout(function(){try{a.remove()}catch(e){}},300)}catch(e){window.open(url,"_blank","noopener,noreferrer")}}else{alert("⚠️ No PDF detected. Please open the lecture document first.")}})();</div>
             </div>
@@ -1262,7 +1272,7 @@
           </div>
           <div class="upi-action-row">
             <code class="upi-code">ayushmeel@ptyes</code>
-            <button class="upi-copy-button" onclick="copyUpiId(this)">
+            <button type="button" class="upi-copy-button" onclick="copyUpiId(this)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>Copy UPI ID</span>
             </button>
@@ -1331,15 +1341,19 @@
       var view2 = document.getElementById("methodView2");
       if (methodNum === 1) {
         card1.classList.add("active");
+        card1.setAttribute("aria-pressed", "true");
         card1.querySelector(".decision-indicator").innerText = "Active";
         card2.classList.remove("active");
+        card2.setAttribute("aria-pressed", "false");
         card2.querySelector(".decision-indicator").innerText = "Select";
         view1.classList.add("active");
         view2.classList.remove("active");
       } else {
         card2.classList.add("active");
+        card2.setAttribute("aria-pressed", "true");
         card2.querySelector(".decision-indicator").innerText = "Active";
         card1.classList.remove("active");
+        card1.setAttribute("aria-pressed", "false");
         card1.querySelector(".decision-indicator").innerText = "Select";
         view2.classList.add("active");
         view1.classList.remove("active");
@@ -1354,12 +1368,16 @@
       var panelChrome = document.getElementById("panelChrome");
       if (browser === "safari") {
         btnSafari.classList.add("active");
+        btnSafari.setAttribute("aria-pressed", "true");
         btnChrome.classList.remove("active");
+        btnChrome.setAttribute("aria-pressed", "false");
         panelSafari.classList.add("active");
         panelChrome.classList.remove("active");
       } else {
         btnChrome.classList.add("active");
+        btnChrome.setAttribute("aria-pressed", "true");
         btnSafari.classList.remove("active");
+        btnSafari.setAttribute("aria-pressed", "false");
         panelChrome.classList.add("active");
         panelSafari.classList.remove("active");
       }
@@ -1369,21 +1387,26 @@
       var el = document.getElementById(elemId);
       var code = el.innerText || el.textContent;
       var btn = document.getElementById(btnId);
-      var orig = btn.innerHTML;
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function(label) {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = label;
+        btn._copyTimer = setTimeout(function() {
+          btn.innerHTML = orig;
+        }, 2500);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(code).then(function() {
-          btn.innerHTML = "✅ Copied to Clipboard!";
-          setTimeout(function() {
-            btn.innerHTML = orig;
-          }, 2500);
+          showCopied("✅ Copied to Clipboard!");
         }).catch(function() {
-          fallbackCopyCode(code, btn, orig);
+          fallbackCopyCode(code, showCopied);
         });
       } else {
-        fallbackCopyCode(code, btn, orig);
+        fallbackCopyCode(code, showCopied);
       }
     }
-    function fallbackCopyCode(code, btn, orig) {
+    function fallbackCopyCode(code, showCopied) {
       var ta = document.createElement("textarea");
       ta.value = code;
       ta.style.position = "fixed";
@@ -1392,22 +1415,22 @@
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
-      btn.innerHTML = "✅ Copied!";
-      setTimeout(function() {
-        btn.innerHTML = orig;
-      }, 2500);
+      showCopied("✅ Copied!");
     }
   </script>
 
   <script>
     function copyUpiId(btn) {
       var id = "ayushmeel@ptyes";
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function() {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = '<span>Copied! ✨</span>';
+        btn._copyTimer = setTimeout(function() { btn.innerHTML = orig; }, 2000);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(id).then(function() {
-          var orig = btn.innerHTML;
-          btn.innerHTML = '<span>Copied! ✨</span>';
-          setTimeout(function() { btn.innerHTML = orig; }, 2000);
-        }).catch(function() {
+        navigator.clipboard.writeText(id).then(showCopied).catch(function() {
           prompt("Copy UPI ID:", id);
         });
       } else {
