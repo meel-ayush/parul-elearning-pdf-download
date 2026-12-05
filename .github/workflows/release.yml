@@ -293,8 +293,8 @@ jobs:
             if git push origin HEAD:main; then
               RELEASE_TARGET=$(git rev-parse HEAD)
             else
-              echo "::warning::Branch protection prevented auto-pushing synced manifest versions to main; tagging ${GITHUB_SHA::7}. Run 'npm run version:sync ${VERSION}' in your release PR next time."
-              SYNC_WARNING="Main branch manifests were not updated due to branch protection; release ZIPs are stamped at v${VERSION}."
+              echo "Info: main is protected by branch rules; skipping direct manifest sync push and tagging ${GITHUB_SHA::7}."
+              SYNC_WARNING="Release ZIPs are stamped cleanly at v${VERSION}; checked-in source manifests stayed unchanged because main requires PRs (run 'npm run version:sync ${VERSION}' in a PR if needed)."
               git reset --hard "$GITHUB_SHA"
             fi
           fi
