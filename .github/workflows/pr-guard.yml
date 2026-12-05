@@ -1,8 +1,9 @@
 name: PR Guard
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, edited]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
 
 concurrency:
   group: pr-guard-${{ github.event.pull_request.number }}
@@ -15,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
-      pull-requests: write
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -60,15 +61,13 @@ jobs:
           TRUNCATED=$(printf '%s' "$RESULT_LINES" | sed -n '2p')
 
           if [ -n "$HIT_LIST" ]; then
-            BODY="Closed automatically: only the repository owner (@${OWNER}) may modify protected release/guard files (${HIT_LIST})."
-            gh pr close "$PR_NUMBER" --repo "$REPO" --comment "$BODY"
-            exit 0
+            echo "::error::Only the repository owner (@${OWNER}) may modify protected release/guard files (${HIT_LIST})."
+            exit 1
           fi
 
           if [ "$TRUNCATED" = "true" ]; then
-            BODY="Closed automatically: pull request exceeded verifiable file listing limit without owner review."
-            gh pr close "$PR_NUMBER" --repo "$REPO" --comment "$BODY"
-            exit 0
+            echo "::error::Pull request exceeded verifiable file listing limit without owner review."
+            exit 1
           fi
 
           echo "PR guard passed cleanly for non-owner contributor."

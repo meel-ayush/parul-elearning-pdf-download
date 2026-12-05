@@ -625,13 +625,16 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /environment:\s*\r?\n\s*name:\s*production/);
   assert.match(actionYml, /--no-shell/);
   assert.match(ciYml, /CONFIGURATION_BUILD_DIR="\$BUILD_DIR"/);
-  assert.match(prGuardYml, /\bpull_request_target\b/);
+  assert.doesNotMatch(prGuardYml, /\bpull_request_target\b/);
+  assert.match(prGuardYml, /\bpull_request:/);
+  assert.match(prGuardYml, /branches:\s*\[main\]/);
+  assert.match(prGuardYml, /pull-requests:\s*read/);
   assert.match(prGuardYml, /^permissions:\s*\{\s*\}/m);
   assert.doesNotMatch(prGuardYml, /actions\/checkout/);
   assert.match(prGuardYml, /gh api --paginate/);
   assert.match(prGuardYml, /readFileSync\(0,\s*"utf8"\)/);
   assert.match(prGuardYml, /previous_filename/);
-  assert.match(prGuardYml, /gh pr close/);
+  assert.match(prGuardYml, /exit 1/);
   assert.match(prGuardYml, /concurrency:/);
   assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
   assert.match(releaseYml, /refs\/tags\/\$\{TARGET_TAG\}\^\{commit\}/);
