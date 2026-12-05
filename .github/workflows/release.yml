@@ -50,6 +50,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
           FORCE_BUILD: ${{ inputs.force || 'false' }}
         run: |
           git fetch --tags --force origin
@@ -60,6 +61,22 @@ jobs:
             if [ "${GITHUB_ACTOR,,}" != "${GITHUB_REPOSITORY_OWNER,,}" ]; then
               echo "Only repository owner ($GITHUB_REPOSITORY_OWNER) can trigger stable releases (got $GITHUB_ACTOR)."
               exit 1
+            fi
+            BEFORE_HAS_VERSION="false"
+            if [ -n "${BEFORE_SHA:-}" ] && ! printf '%s' "$BEFORE_SHA" | grep -qE '^0+$'; then
+              if git cat-file -e "${BEFORE_SHA}:VERSION" >/dev/null 2>&1; then
+                BEFORE_HAS_VERSION="true"
+              fi
+            fi
+            BASELINE_EXISTS=$(printf '%s' "$RELEASES_JSON" | node -e "const fs=require('node:fs'),t='v'+process.argv[1],r=JSON.parse(fs.readFileSync(0,'utf8'));console.log(r.some(x=>!x.isDraft&&!x.isPrerelease&&x.tagName.toLowerCase()===t.toLowerCase())?'true':'false');" "$FILE_VERSION")
+            if [ "$BEFORE_HAS_VERSION" = "false" ] && [ "$BASELINE_EXISTS" = "true" ]; then
+              echo "mode=skip" >> "$GITHUB_OUTPUT"
+              echo "version=" >> "$GITHUB_OUTPUT"
+              echo "tag=" >> "$GITHUB_OUTPUT"
+              echo "base_ref=" >> "$GITHUB_OUTPUT"
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "### Release Plan: Skipped (baseline \`v${FILE_VERSION}\` already exists)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
             fi
             RESOLVED=$(printf '%s' "$RELEASES_JSON" | node scripts/release.mjs resolve-stable - "$FILE_VERSION")
             TARGET_VER=$(printf '%s' "$RESOLVED" | node -e "const fs=require('node:fs');console.log(JSON.parse(fs.readFileSync(0,'utf8')).targetVersion)")

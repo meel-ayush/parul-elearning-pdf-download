@@ -607,6 +607,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(syncManifestsJs, /"--auto",\s*"--squash",\s*"--delete-branch"/);
   assert.match(releaseYml, /has-changes/);
   assert.match(releaseYml, /STABLE_PENDING/);
+  assert.match(releaseYml, /BEFORE_HAS_VERSION/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
