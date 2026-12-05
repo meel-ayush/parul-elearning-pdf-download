@@ -556,6 +556,7 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(prGuardYml, /readFileSync\(0,\s*"utf8"\)/);
   assert.match(prGuardYml, /previous_filename/);
   assert.match(prGuardYml, /gh pr close/);
+  assert.match(prGuardYml, /concurrency:/);
   assert.doesNotMatch(releaseYml, /custom_version|next-patch|input_mode/i);
   assert.match(releaseYml, /refs\/tags\/\$\{TARGET_TAG\}\^\{commit\}/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
@@ -596,7 +597,7 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     validateReleaseMetadataParity(tmp);
 
     const origChromeContent = fs.readFileSync(path.join(tmp, "extensions/chrome/content.js"), "utf8");
-    fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent + "\nconst chromeSpecificHelper = true;\n");
+    fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent + '\nconst el = {}; el.innerHTML = "<span style=\\"color:red;\\">&amp;</span>";\n');
     validateExtensionTarget("chrome", tmp);
     validateReleaseMetadataParity(tmp);
     fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent);

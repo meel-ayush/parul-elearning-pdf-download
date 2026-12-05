@@ -137,7 +137,7 @@ jobs:
       - env:
           REL_VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          node scripts/version.mjs "$REL_VERSION"
+          printf '%s\n' "$REL_VERSION" > VERSION
           npm run lint
           npm run test:unit
           node scripts/build-zips.mjs --version="$REL_VERSION"

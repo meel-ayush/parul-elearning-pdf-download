@@ -278,13 +278,13 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
       assert.ok(!re.test(src), `Forbidden ${label} in ${rel}`);
     }
 
-    for (const m of src.matchAll(/\.innerHTML\s*=\s*([^;\r\n]+)/g)) {
-      const rhs = m[1].trim();
+    for (const m of src.matchAll(/\.innerHTML\s*=\s*([^\r\n]+)/g)) {
+      const rhs = m[1].trim().replace(/;\s*$/, "").trim();
       const isStatic =
         rhs === "SVG_ICON" ||
-        /^"[^"]*"$/.test(rhs) ||
-        /^'[^']*'$/.test(rhs) ||
-        (/^`[^`]*`$/.test(rhs) && !rhs.includes("${"));
+        /^"(?:[^"\\]|\\.)*"$/.test(rhs) ||
+        /^'(?:[^'\\]|\\.)*'$/.test(rhs) ||
+        /^`(?:[^`\\$]|\\.|\$(?!\{))*`$/.test(rhs);
       assert.ok(isStatic, `Dynamic innerHTML assignment disallowed in ${rel}: ${rhs.slice(0, 60)}`);
     }
 
