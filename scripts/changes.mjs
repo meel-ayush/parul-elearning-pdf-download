@@ -47,7 +47,7 @@ export function classifyChangedFiles(files) {
   out.parity = extensionsAny || lintScript || releaseScripts || ciCore;
   out.website = website || lintScript || ciCore;
   out.scripts = lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || e2eAnyTests || websiteTests || ciCore;
-  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || ciCore;
+  out.unit = extensionsAny || website || lintScript || zipScripts || releaseScripts || changesScript || releaseWorkflow || setupAction || guardGovernance || unitTests || ciCore;
   out.packaging_targets = TARGETS.filter(t => perTarget[t] || zipScripts || releaseScripts || releaseWorkflow || ciCore).join(",");
   for (const t of TARGETS) {
     out[`e2e_${t}`] = perTarget[t] || e2eHelpers || perTargetE2eTests[t] || setupAction || ciCore;

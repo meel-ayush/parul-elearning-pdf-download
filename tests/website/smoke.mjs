@@ -232,6 +232,8 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   await page.locator("#copyBtn").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), androidCode);
   assert.match(await page.locator("#copyBtn").innerText(), /Copied/);
+  await page.locator(".upi-copy-button").click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "ayushmeel@ptyes");
   await assertResponsiveHealth(page, `android.html#copied (${viewportLabel})`);
 
   await page.goto(`${baseUrl}/ios.html`, { waitUntil: "load" });
@@ -260,6 +262,8 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
 
   await page.locator("#cardMethod1").click();
   assert.ok(await page.locator("#methodView1").evaluate(el => el.classList.contains("active")));
+  await page.locator(".upi-copy-button").click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "ayushmeel@ptyes");
   await assertResponsiveHealth(page, `ios.html#method1 (${viewportLabel})`);
 
   await page.goto(`${baseUrl}/privacy.html`, { waitUntil: "load" });
@@ -374,6 +378,7 @@ async function main() {
     console.log("Website responsive breakpoints, layout containment, media, and interactive checks passed.");
   } finally {
     if (browser) await browser.close();
+    server.closeAllConnections?.();
     server.close();
   }
 }

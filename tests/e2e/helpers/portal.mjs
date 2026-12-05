@@ -206,7 +206,8 @@ export function startLocalConnectProxy(targetHttpsPort) {
   });
 
   proxy.on("connect", (req, clientSocket, head) => {
-    if (!ALLOWED_PROXY_HOSTS.has(req.url)) {
+    const reqTarget = String(req.url || "").toLowerCase();
+    if (!ALLOWED_PROXY_HOSTS.has(reqTarget)) {
       clientSocket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       clientSocket.destroy();
       return;

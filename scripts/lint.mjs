@@ -110,6 +110,181 @@ function collectFiles(dir, out = []) {
   return out;
 }
 
+function stripJsComments(src) {
+  let out = "";
+  let i = 0;
+  const n = src.length;
+  let lastWordOrPunct = "";
+  let prevChar = "";
+  const regexPrevKeywords = new Set(["return", "throw", "case", "delete", "void", "typeof", "in", "instanceof", "new", "await", "yield", "else", "do", "export", "default"]);
+
+  const scanTemplate = () => {
+    out += "`";
+    i++;
+    while (i < n) {
+      const ch = src[i];
+      if (ch === "\\") {
+        out += src.slice(i, i + 2);
+        i += 2;
+      } else if (ch === "$" && src[i + 1] === "{") {
+        out += "${";
+        i += 2;
+        scanCode(1);
+        out += "}";
+      } else if (ch === "`") {
+        out += "`";
+        i++;
+        lastWordOrPunct = "`";
+        prevChar = "`";
+        return;
+      } else {
+        out += ch;
+        i++;
+      }
+    }
+  };
+
+  const scanCode = (stopBraceDepth = 0) => {
+    let braceDepth = stopBraceDepth;
+    while (i < n) {
+      const ch = src[i];
+      const next = src[i + 1];
+
+      if (stopBraceDepth > 0 && ch === "}") {
+        braceDepth--;
+        if (braceDepth === 0) {
+          i++;
+          return;
+        }
+        out += ch;
+        lastWordOrPunct = "}";
+        prevChar = "}";
+        i++;
+        continue;
+      }
+
+      if (ch === "{") {
+        if (stopBraceDepth > 0) braceDepth++;
+        out += ch;
+        lastWordOrPunct = "{";
+        prevChar = "{";
+        i++;
+        continue;
+      }
+
+      if (ch === "'" || ch === '"') {
+        const q = ch;
+        out += ch;
+        i++;
+        while (i < n) {
+          const c = src[i];
+          if (c === "\\") {
+            out += src.slice(i, i + 2);
+            i += 2;
+          } else if (c === q) {
+            out += c;
+            i++;
+            break;
+          } else {
+            out += c;
+            i++;
+          }
+        }
+        lastWordOrPunct = q;
+        prevChar = q;
+        continue;
+      }
+
+      if (ch === "`") {
+        scanTemplate();
+        continue;
+      }
+
+      if (ch === "/" && next === "/") {
+        i += 2;
+        while (i < n && src[i] !== "\n" && src[i] !== "\r") i++;
+        out += " ";
+        continue;
+      }
+
+      if (ch === "/" && next === "*") {
+        i += 2;
+        while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+          out += src[i] === "\n" ? "\n" : " ";
+          i++;
+        }
+        i += 2;
+        continue;
+      }
+
+      if (ch === "/") {
+        const isRegexStart =
+          prevChar === "" ||
+          "([{:;,?=!&|^~+-*/%<>}".includes(prevChar) ||
+          regexPrevKeywords.has(lastWordOrPunct);
+        if (isRegexStart) {
+          out += ch;
+          i++;
+          let inClass = false;
+          while (i < n) {
+            const c = src[i];
+            if (c === "\\") {
+              out += src.slice(i, i + 2);
+              i += 2;
+            } else if (c === "[") {
+              inClass = true;
+              out += c;
+              i++;
+            } else if (c === "]") {
+              inClass = false;
+              out += c;
+              i++;
+            } else if (c === "/" && !inClass) {
+              out += c;
+              i++;
+              while (i < n && /[a-z]/i.test(src[i])) {
+                out += src[i];
+                i++;
+              }
+              break;
+            } else if (c === "\n" || c === "\r") {
+              break;
+            } else {
+              out += c;
+              i++;
+            }
+          }
+          lastWordOrPunct = "/";
+          prevChar = ")";
+          continue;
+        }
+      }
+
+      if (/[a-zA-Z0-9_$]/.test(ch)) {
+        let word = "";
+        while (i < n && /[a-zA-Z0-9_$]/.test(src[i])) {
+          word += src[i];
+          out += src[i];
+          i++;
+        }
+        lastWordOrPunct = word;
+        prevChar = word[word.length - 1];
+        continue;
+      }
+
+      out += ch;
+      if (!/\s/.test(ch)) {
+        lastWordOrPunct = ch;
+        prevChar = ch;
+      }
+      i++;
+    }
+  };
+
+  scanCode(0);
+  return out;
+}
+
 function checkJsSyntax(filePath) {
   execFileSync(process.execPath, ["--check", filePath], { stdio: "pipe" });
 }
@@ -271,7 +446,8 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
   const hasDownloadsPerm = manifest.permissions.includes("downloads");
   for (const file of allFiles.filter(f => f.endsWith(".js") || f.endsWith(".mjs"))) {
     checkJsSyntax(file);
-    const src = fs.readFileSync(file, "utf8");
+    const rawSrc = fs.readFileSync(file, "utf8");
+    const src = stripJsComments(rawSrc);
     const rel = path.relative(rootDir, file);
 
     for (const { re, label } of UNSAFE_JS_PATTERNS) {
@@ -353,18 +529,22 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
       const rel = path.relative(rootDir, ymlFile);
       const raw = fs.readFileSync(ymlFile, "utf8");
       assert.ok(!/\t/.test(raw), `Tab indentation disallowed in ${rel}`);
+      const nonCommentYaml = raw
+        .split(/\r?\n/)
+        .filter(l => !/^\s*#/.test(l))
+        .join("\n");
       assert.ok(
-        !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(raw),
+        !/uses:\s*actions\/(?:checkout|setup-node|cache|upload-artifact|download-artifact)@v[1-4]\b/.test(nonCommentYaml),
         `Deprecated Node 20 GitHub Action tag in ${rel}`
       );
-      if (rel.includes("workflows") && /\bpull_request_target\b/.test(raw)) {
+      if (rel.includes("workflows") && /\bpull_request_target\b/.test(nonCommentYaml)) {
         assert.ok(
-          !/actions\/checkout/.test(raw),
+          !/actions\/checkout/.test(nonCommentYaml),
           `Security violation: pull_request_target workflow ${rel} must not use actions/checkout`
         );
       }
       if (rel.includes("workflows")) {
-        assert.match(raw, /^permissions:\s*\{\s*\}/m, `Workflow ${rel} must restrict top-level permissions to {}`);
+        assert.match(nonCommentYaml, /^permissions:\s*\{\s*\}/m, `Workflow ${rel} must restrict top-level permissions to {}`);
       }
 
       const lines = raw.split(/\r?\n/);
@@ -412,8 +592,8 @@ function validateRepoScriptsSyntax() {
   validateWorkflowAndTooling(ROOT);
 }
 
-function validateDocsAndBookmarklets() {
-  const docsDir = path.join(ROOT, "docs");
+export function validateDocsAndBookmarklets(rootDir = ROOT) {
+  const docsDir = path.join(rootDir, "docs");
   const requiredPages = ["index.html", "desktop.html", "android.html", "ios.html", "privacy.html"];
   for (const page of requiredPages) {
     assert.ok(fs.existsSync(path.join(docsDir, page)), `Missing docs page: docs/${page}`);
@@ -446,8 +626,10 @@ function validateDocsAndBookmarklets() {
         continue;
       }
       const cleanRef = ref.split(/[?#]/)[0];
-      const targetPath = path.join(docsDir, cleanRef);
-      assert.ok(fs.existsSync(targetPath), `Broken local asset reference in docs/${page}: ${ref}`);
+      const resolved = path.resolve(docsDir, cleanRef);
+      const relAsset = path.relative(docsDir, resolved);
+      assert.ok(!relAsset.startsWith("..") && !path.isAbsolute(relAsset), `Path escapes docs root in docs/${page}: ${ref}`);
+      assert.ok(fs.existsSync(resolved), `Broken local asset reference in docs/${page}: ${ref}`);
     }
 
     const scriptRegex = /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
@@ -471,7 +653,7 @@ function validateDocsAndBookmarklets() {
   ];
 
   for (const { file, id } of bookmarkletSources) {
-    const html = fs.readFileSync(path.join(ROOT, file), "utf8");
+    const html = fs.readFileSync(path.join(rootDir, file), "utf8");
     const m = html.match(new RegExp(`id="${id}"[^>]*>(javascript:[\\s\\S]*?)<\\/div>`));
     assert.ok(m, `Missing bookmarklet #${id} in ${file}`);
     const jsBody = m[1].slice("javascript:".length);

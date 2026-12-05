@@ -282,7 +282,9 @@ async function main() {
     console.log("Safari WebKit regular and private-context E2E tests passed.");
   } finally {
     if (browser) await browser.close();
+    proxyServer.closeAllConnections?.();
     proxyServer.close();
+    httpsServer.closeAllConnections?.();
     httpsServer.close();
   }
 }

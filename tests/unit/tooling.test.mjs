@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
 import { classifyChangedFiles } from "../../scripts/changes.mjs";
-import { validateExtensionTarget, validateReleaseMetadataParity, validateWorkflowAndTooling } from "../../scripts/lint.mjs";
+import { validateDocsAndBookmarklets, validateExtensionTarget, validateReleaseMetadataParity, validateWorkflowAndTooling } from "../../scripts/lint.mjs";
 import {
   bumpSemVer,
   compareSemVer,
@@ -312,6 +312,23 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_website: false,
   });
 
+  assert.deepEqual(classifyChangedFiles(["tests/unit/extension.test.mjs"]), {
+    chrome: false,
+    firefox: false,
+    safari: false,
+    extensions_any: false,
+    parity: false,
+    website: false,
+    scripts: true,
+    unit: true,
+    packaging_targets: "",
+    e2e_chrome: false,
+    e2e_firefox: false,
+    e2e_safari: false,
+    safari_xcode: false,
+    e2e_website: false,
+  });
+
   assert.deepEqual(classifyChangedFiles(["tests/e2e/helpers/portal.mjs"]), {
     chrome: false,
     firefox: false,
@@ -602,7 +619,11 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     validateReleaseMetadataParity(tmp);
 
     const origChromeContent = fs.readFileSync(path.join(tmp, "extensions/chrome/content.js"), "utf8");
-    fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent + '\nconst el = {}; el.innerHTML = "<span style=\\"color:red;\\">&amp;</span>";\n');
+    fs.writeFileSync(
+      path.join(tmp, "extensions/chrome/content.js"),
+      origChromeContent +
+        '\n// contributor note: do not use eval() or http://legacy.example\n/* never call document.write() */\nconst div = {}; div.innerHTML = "<span style=\\"color:red;\\">&amp;</span>";\nconst safeRegex = /eval\\(/;\n'
+    );
     validateExtensionTarget("chrome", tmp);
     validateReleaseMetadataParity(tmp);
     fs.writeFileSync(path.join(tmp, "extensions/chrome/content.js"), origChromeContent);
@@ -687,7 +708,10 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
     fs.mkdirSync(path.join(tmp, ".github/workflows"), { recursive: true });
-    fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n");
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "# Contributor comment mentioning actions/checkout@v4 and pull_request_target\npermissions: {}\nsteps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n"
+    );
     validateWorkflowAndTooling(tmp);
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
@@ -727,6 +751,13 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "9.9.9", packages: { "": { version: "9.9.9" } } }));
     assert.throws(() => validateWorkflowAndTooling(tmp), /package-lock\.json version/);
+
+    fs.cpSync(path.join(ROOT, "docs"), path.join(tmp, "docs"), { recursive: true });
+    validateDocsAndBookmarklets(tmp);
+    fs.writeFileSync(path.join(tmp, "README.md"), "root\n");
+    const indexHtml = fs.readFileSync(path.join(tmp, "docs/index.html"), "utf8");
+    fs.writeFileSync(path.join(tmp, "docs/index.html"), indexHtml.replace("privacy.html", "../README.md"));
+    assert.throws(() => validateDocsAndBookmarklets(tmp), /Path escapes docs root/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

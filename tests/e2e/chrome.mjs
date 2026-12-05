@@ -221,7 +221,9 @@ async function main() {
     console.log("Chrome extension E2E tests passed.");
   } finally {
     if (context) await context.close();
+    proxyServer.closeAllConnections?.();
     proxyServer.close();
+    httpsServer.closeAllConnections?.();
     httpsServer.close();
     fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
