@@ -178,7 +178,14 @@ export function readAndVerifyZip(zipBuf) {
     ptr += 46 + nameLen + extraLen + commentLen;
 
     const segments = name.split("/");
-    if (!name || name.startsWith("/") || name.includes("\\") || segments.some(seg => seg === "" || seg === "." || seg === "..")) {
+    if (
+      !name ||
+      name.startsWith("/") ||
+      /^[A-Za-z]:/.test(name) ||
+      /[\x00-\x1f]/.test(name) ||
+      name.includes("\\") ||
+      segments.some(seg => seg === "" || seg === "." || seg === "..")
+    ) {
       throw new Error(`Unsafe ZIP entry path: ${name}`);
     }
     if (files.has(name)) {

@@ -67,6 +67,13 @@ test("zip builder produces deterministic archives and rejects corruption or trav
   badDiskZip.writeUInt16LE(1, badDiskZip.length - 18);
   assert.throws(() => readAndVerifyZip(badDiskZip), /multi-disk/);
 
+  const ctrlZip = createDeterministicZip([{ name: "x.txt", data: Buffer.from("a") }]);
+  const badDriveZip = Buffer.from(ctrlZip);
+  for (const offset of [badDriveZip.indexOf("x.txt"), badDriveZip.lastIndexOf("x.txt")]) {
+    badDriveZip.write("C:", offset, "utf8");
+  }
+  assert.throws(() => readAndVerifyZip(badDriveZip), /Unsafe ZIP entry path/);
+
   assert.throws(() =>
     createDeterministicZip([
       { name: "dup.txt", data: Buffer.from("1") },
@@ -622,7 +629,7 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(
       path.join(tmp, "extensions/chrome/content.js"),
       origChromeContent +
-        '\n// contributor note: do not use eval() or http://legacy.example\n/* never call document.write() */\nconst div = {}; div.innerHTML = "<span style=\\"color:red;\\">&amp;</span>";\nconst safeRegex = /eval\\(/;\n'
+        '\n// contributor note: do not use eval() or http://legacy.example\n/* never call document.write() */\nconst div = {}; div.innerHTML = "<span style=\\"color:red;\\">&amp;</span>";\nconst sameHtml = div.innerHTML === "";\nconst safeRegex = /eval\\(/;\n'
     );
     validateExtensionTarget("chrome", tmp);
     validateReleaseMetadataParity(tmp);
@@ -713,6 +720,12 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
       "# Contributor comment mentioning actions/checkout@v4 and pull_request_target\npermissions: {}\nsteps:\n  - uses: actions/checkout@v7\n  - run: echo ok\n"
     );
     validateWorkflowAndTooling(tmp);
+
+    fs.writeFileSync(
+      path.join(tmp, ".github/workflows/ci.yml"),
+      "permissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+    );
+    assert.throws(() => validateWorkflowAndTooling(tmp), /must define timeout-minutes/);
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "steps:\n  - uses: actions/checkout@v7\n");
     assert.throws(() => validateWorkflowAndTooling(tmp), /must restrict top-level permissions/);

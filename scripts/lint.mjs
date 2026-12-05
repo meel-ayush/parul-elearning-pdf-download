@@ -455,7 +455,7 @@ export function validateExtensionTarget(target, rootDir = ROOT) {
       assert.ok(!re.test(src), `Forbidden ${label} in ${rel}`);
     }
 
-    for (const m of src.matchAll(/\.innerHTML\s*=\s*([^\r\n]+)/g)) {
+    for (const m of src.matchAll(/\.innerHTML\s*=(?!=)\s*([^\r\n]+)/g)) {
       const rhs = m[1].trim().replace(/;\s*$/, "").trim();
       const isStatic =
         rhs === "SVG_ICON" ||
@@ -546,6 +546,17 @@ export function validateWorkflowAndTooling(rootDir = ROOT) {
       }
       if (rel.includes("workflows")) {
         assert.match(nonCommentYaml, /^permissions:\s*\{\s*\}/m, `Workflow ${rel} must restrict top-level permissions to {}`);
+        const jobsIdx = nonCommentYaml.search(/^jobs:\s*$/m);
+        if (jobsIdx !== -1) {
+          const jobsPart = nonCommentYaml.slice(jobsIdx);
+          const jobMatches = [...jobsPart.matchAll(/^  ([a-z0-9-]+):\s*$/gm)];
+          for (let j = 0; j < jobMatches.length; j++) {
+            const start = jobMatches[j].index;
+            const end = j + 1 < jobMatches.length ? jobMatches[j + 1].index : jobsPart.length;
+            const block = jobsPart.slice(start, end);
+            assert.match(block, /^\s{4}timeout-minutes:\s*\d+/m, `Workflow job ${rel}:${jobMatches[j][1]} must define timeout-minutes`);
+          }
+        }
       }
 
       const lines = raw.split(/\r?\n/);

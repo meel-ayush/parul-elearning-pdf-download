@@ -30,13 +30,15 @@ jobs:
             exit 0
           fi
 
-          MATCH=$(gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" | CHANGED_FILES_COUNT="$CHANGED_FILES_COUNT" node -e '
+          RESULT_LINES=$(gh api --paginate --slurp "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" | CHANGED_FILES_COUNT="$CHANGED_FILES_COUNT" node -e '
             const fs = require("node:fs");
             const pages = JSON.parse(fs.readFileSync(0, "utf8"));
             const expectedCount = Number(process.env.CHANGED_FILES_COUNT || "0");
             const files = pages.flat();
             const protectedLower = new Set([
               "version",
+              "codeowners",
+              "docs/codeowners",
               ".github/workflows/pr-guard.yml",
               ".github/codeowners",
             ]);
@@ -50,12 +52,12 @@ jobs:
                 }
               }
             }
-            const truncated = expectedCount > files.length;
-            process.stdout.write(JSON.stringify({ hits, truncated, fetched: files.length, expectedCount }));
+            const truncated = expectedCount > files.length ? "true" : "false";
+            process.stdout.write(`${hits.join(", ")}\n${truncated}`);
           ')
 
-          HIT_LIST=$(node -e 'const m = JSON.parse(process.argv[1]); console.log(m.hits.join(", "));' "$MATCH")
-          TRUNCATED=$(node -e 'const m = JSON.parse(process.argv[1]); console.log(m.truncated ? "true" : "false");' "$MATCH")
+          HIT_LIST=$(printf '%s' "$RESULT_LINES" | sed -n '1p')
+          TRUNCATED=$(printf '%s' "$RESULT_LINES" | sed -n '2p')
 
           if [ -n "$HIT_LIST" ]; then
             BODY="Closed automatically: only the repository owner (@${OWNER}) may modify protected release/guard files (${HIT_LIST})."

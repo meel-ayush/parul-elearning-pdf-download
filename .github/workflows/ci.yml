@@ -302,7 +302,7 @@ jobs:
             --force \
             --no-open \
             --no-prompt
-          PROJ=$(find "$TMP_XCODE" -maxdepth 3 -name "*.xcodeproj" | head -n 1)
+          PROJ=$(find "$TMP_XCODE" -maxdepth 3 -name "*.xcodeproj" -print -quit)
           SCHEME=$(xcodebuild -project "$PROJ" -list -json | /usr/bin/python3 -c "import json,sys; print(json.load(sys.stdin)['project']['schemes'][0])")
           test -n "$PROJ" && test -n "$SCHEME"
           xcodebuild \
@@ -313,7 +313,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build
           test -d "${BUILD_DIR}/ParulPdfDownload.app"
-          test -d "${BUILD_DIR}/ParulPdfDownload Extension.appex" || test -d "${BUILD_DIR}/ParulPdfDownload.app/Contents/PlugIns/ParulPdfDownload Extension.appex"
+          APPEX="${BUILD_DIR}/ParulPdfDownload Extension.appex"
+          if [ ! -d "$APPEX" ]; then
+            APPEX="${BUILD_DIR}/ParulPdfDownload.app/Contents/PlugIns/ParulPdfDownload Extension.appex"
+          fi
+          test -d "$APPEX"
+          test -f "${APPEX}/Contents/Resources/manifest.json"
+          test -f "${APPEX}/Contents/Resources/content.js"
 
   website-verify:
     needs: [changes, static-checks, unit-tests, package-verify]
