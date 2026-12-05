@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { webkit } from "playwright";
-import { SAMPLE_PDF, SHADOW_TEST_HOOK, startLocalConnectProxy, startMockHttpsServer, triggerAndCaptureTabUrl, waitUntil } from "./helpers/portal.mjs";
+import { SAMPLE_PDF, SAMPLE_PPTX, SHADOW_TEST_HOOK, startLocalConnectProxy, startMockHttpsServer, triggerAndCaptureTabUrl, waitUntil } from "./helpers/portal.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAFARI_CONTENT_JS = path.join(ROOT, "extensions", "safari", "content.js");
@@ -316,6 +316,80 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     ]);
     assert.ok(opDl.suggestedFilename().includes("Operating Systems"), `${label}: unexpected Operating Systems download name: ${opDl.suggestedFilename()}`);
     assert.ok(fs.readFileSync(await opDl.path()).equals(SAMPLE_PDF), `${label}: Operating Systems bytes mismatch`);
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c7/react-spa", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => window.__spaReady);
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("active-state");
+      });
+    }, `${label}: c7 react-spa active-state timeout`);
+    const c7PdfInfo = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      sr.querySelector(".toggle-btn").click();
+      return {
+        toggle: sr.querySelector(".btn-text").textContent.trim(),
+        filename: sr.querySelector(".doc-filename").textContent.trim(),
+      };
+    });
+    assert.equal(c7PdfInfo.toggle, "Download PDF", `${label}: c7 PDF toggle text mismatch`);
+    assert.equal(c7PdfInfo.filename, "Applied Physics - Unit 1 - Band Structures.pdf", `${label}: c7 PDF filename mismatch`);
+    const [c7PdfDl] = await Promise.all([
+      page.waitForEvent("download", { timeout: 6000 }),
+      page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        sr.querySelector(".btn-primary").click();
+      }),
+    ]);
+    assert.equal(c7PdfDl.suggestedFilename(), "Applied Physics - Unit 1 - Band Structures.pdf");
+    assert.ok(fs.readFileSync(await c7PdfDl.path()).equals(SAMPLE_PDF), `${label}: c7 PDF bytes mismatch`);
+
+    await page.evaluate(() => window.switchToPpt());
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".btn-text")?.textContent?.trim() === "Download PPT";
+      });
+    }, `${label}: c7 PPTX active toggle timeout`);
+    const c7PptFilename = await page.evaluate(() => {
+      const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+      return sr.querySelector(".doc-filename").textContent.trim();
+    });
+    assert.equal(c7PptFilename, "Applied Physics - Unit 2 Slides.pptx");
+    const [c7PptDl] = await Promise.all([
+      page.waitForEvent("download", { timeout: 6000 }),
+      page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        sr.querySelector(".btn-primary").click();
+      }),
+    ]);
+    assert.equal(c7PptDl.suggestedFilename(), "Applied Physics - Unit 2 Slides.pptx");
+    assert.ok(fs.readFileSync(await c7PptDl.path()).equals(SAMPLE_PPTX), `${label}: c7 PPTX bytes mismatch`);
+
+    await page.evaluate(() => window.switchToNotes());
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("idle-state");
+      });
+    }, `${label}: c7 Notes idle timeout`);
+
+    await page.evaluate(() => window.switchBackToUnit1Pdf());
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".btn-text")?.textContent?.trim() === "Download PDF";
+      });
+    }, `${label}: c7 cached back-to-PDF recovery timeout`);
+
+    await page.evaluate(() => window.leaveClv2Viewer());
+    await waitUntil(async () => {
+      return await page.evaluate(() => {
+        const sr = window.__getTestShadow(document.getElementById("parul-pdf-helper-root"));
+        return sr?.querySelector(".toggle-btn")?.classList.contains("idle-state");
+      });
+    }, `${label}: c7 viewer leave idle timeout`);
 
     assert.equal(pageErrors.length, 0, `${label}: unexpected WebKit page errors: ${pageErrors.join("; ")}`);
   } finally {

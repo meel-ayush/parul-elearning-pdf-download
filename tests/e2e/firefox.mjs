@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { firefox } from "playwright";
 import {
   SAMPLE_PDF,
+  SAMPLE_PPTX,
   collectDiskFiles,
   startLocalConnectProxy,
   startMockHttpsServer,
@@ -264,6 +265,32 @@ async function main() {
       return files.find(f => f.endsWith(".pdf") && f.includes("Operating Systems") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
     }, "Firefox c6/operating download did not write Operating Systems PDF to disk", 8000);
     assert.ok(fs.readFileSync(opSavedPdf).equals(SAMPLE_PDF), "Firefox c6/operating downloaded PDF bytes mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c7/react-spa", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await page.evaluate(() => window.__spaReady);
+    await new Promise(r => setTimeout(r, 300));
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const c7SavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Band Structures") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c7/react-spa download did not write Band Structures PDF to disk", 8000);
+    assert.ok(fs.readFileSync(c7SavedPdf).equals(SAMPLE_PDF), "Firefox c7/react-spa PDF bytes mismatch");
+
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.switchToPpt());
+    await new Promise(r => setTimeout(r, 300));
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const c7SavedPptx = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pptx") && f.includes("Unit 2 Slides") && fs.statSync(f).size === SAMPLE_PPTX.length) || null;
+    }, "Firefox c7/react-spa download did not write Unit 2 Slides PPTX to disk", 8000);
+    assert.ok(fs.readFileSync(c7SavedPptx).equals(SAMPLE_PPTX), "Firefox c7/react-spa PPTX bytes mismatch");
 
     assert.equal(pageErrors.length, 0, `Unexpected Firefox page errors: ${pageErrors.join("; ")}`);
     console.log("Firefox extension E2E tests passed.");

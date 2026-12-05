@@ -1,6 +1,24 @@
 "use strict";
 
 const PORTAL_ORIGIN = "https://elearning.paruluniversity.ac.in";
+const DOC_EXT_RE = /\.(pdf|pptx?)(?:$|[?#&/])/i;
+const DOC_EXT_TRAILING_RE = /\.(pdf|pptx?)$/i;
+const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|bmp|avif|mp4|webm|mov|m4v|ogg|ogv|mp3|wav|m4a|aac|flac|woff2?|ttf|otf|eot|css|m?js|json|map|html?|xml|txt|vtt|srt|docx?|xlsx?|csv|rtf|odt)(?:$|[?#])/i;
+
+function getDocExtension(raw) {
+  if (typeof raw !== "string") return "";
+  let s = raw.trim();
+  try {
+    const disp = s.match(/filename[*]?=(?:UTF-8'')?["']?([^"';&]+)["']?/i);
+    if (disp && disp[1]) {
+      const mDisp = decodeURIComponent(disp[1]).match(DOC_EXT_RE);
+      if (mDisp) return mDisp[1].toLowerCase();
+    }
+  } catch {}
+  try { s = decodeURIComponent(s); } catch {}
+  const m = s.split(/[?#]/)[0].match(DOC_EXT_TRAILING_RE) || s.match(DOC_EXT_RE);
+  return m ? m[1].toLowerCase() : "";
+}
 
 function isHostAllowed(hostname) {
   if (!hostname || typeof hostname !== "string") return false;
@@ -52,7 +70,7 @@ function validatePdfUrl(raw) {
     let url = new URL(raw.trim());
 
     const extractWrapper = urlObj => {
-      for (const key of ["file", "pdf", "url", "src"]) {
+      for (const key of ["file", "pdf", "url", "src", "doc", "document", "path"]) {
         const val = urlObj.searchParams.get(key);
         if (val) return val;
       }
@@ -60,7 +78,7 @@ function validatePdfUrl(raw) {
         const qi = urlObj.hash.indexOf("?");
         const qs = qi !== -1 ? urlObj.hash.slice(qi) : urlObj.hash.slice(1);
         const hp = new URLSearchParams(qs);
-        for (const key of ["file", "pdf", "url", "src"]) {
+        for (const key of ["file", "pdf", "url", "src", "doc", "document", "path"]) {
           const val = hp.get(key);
           if (val) return val;
         }
@@ -68,14 +86,17 @@ function validatePdfUrl(raw) {
       return "";
     };
 
-    const fileParam = extractWrapper(url);
-    if (fileParam) {
+    for (let hop = 0; hop < 2; hop++) {
+      const fileParam = extractWrapper(url);
+      if (!fileParam) break;
       try {
         const inner = new URL(fileParam, url.origin);
-        if (inner.protocol === "https:" && isHostAllowed(inner.hostname)) {
+        if (inner.protocol === "https:") {
           url = inner;
+          continue;
         }
       } catch {}
+      break;
     }
 
     if (url.protocol !== "https:") return null;
@@ -87,7 +108,11 @@ function validatePdfUrl(raw) {
     let s = url.search.toLowerCase();
     try { p = decodeURIComponent(p); } catch {}
     try { s = decodeURIComponent(s); } catch {}
-    if (!p.includes(".pdf") && !s.includes(".pdf") && !url.hostname.includes("digitaloceanspaces.com")) {
+    const hasDocExt = DOC_EXT_RE.test(p) || DOC_EXT_RE.test(s);
+    if (!hasDocExt && NON_DOC_EXT_RE.test(p)) {
+      return null;
+    }
+    if (!hasDocExt && !url.hostname.includes("digitaloceanspaces.com")) {
       return null;
     }
     return url;
@@ -96,24 +121,28 @@ function validatePdfUrl(raw) {
   }
 }
 
-function sanitizeFilename(text) {
-  if (typeof text !== "string") return "Document.pdf";
+function sanitizeFilename(text, fallbackExt = "pdf") {
+  const safeExt = /^(?:pdf|pptx?)$/i.test(fallbackExt) ? fallbackExt.toLowerCase() : "pdf";
+  if (typeof text !== "string") return `Document.${safeExt}`;
   let cleaned = text
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
     .trim();
+  const extMatch = cleaned.match(DOC_EXT_TRAILING_RE);
+  const ext = extMatch ? extMatch[1].toLowerCase() : safeExt;
   cleaned = cleaned
-    .replace(/\.pdf$/i, "")
+    .replace(DOC_EXT_TRAILING_RE, "")
     .replace(/^[._\-\s]+|[._\-\s]+$/g, "")
     .trim();
   if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(cleaned)) {
     cleaned = cleaned + "_doc";
   }
-  if (cleaned.length > 150) {
-    cleaned = cleaned.slice(0, 146).replace(/^[._\-\s]+|[._\-\s]+$/g, "").trim();
+  const maxBaseLen = 150 - ext.length - 1;
+  if (cleaned.length > maxBaseLen) {
+    cleaned = cleaned.slice(0, maxBaseLen).replace(/^[._\-\s]+|[._\-\s]+$/g, "").trim();
   }
-  return (cleaned || "Document") + ".pdf";
+  return `${cleaned || "Document"}.${ext}`;
 }
 
 function triggerDownload(options) {
@@ -163,7 +192,7 @@ function startAndWatchDownload(options, timeoutMs = 2500) {
             chrome.downloads.cancel(targetId);
           }
         } catch {}
-        finish(null, { id: targetId, ok: false, error: "Server returned an HTML page instead of a PDF." });
+        finish(null, { id: targetId, ok: false, error: "Server returned an HTML page instead of the requested file." });
         return;
       }
       if (delta.state && delta.state.current === "interrupted") {
@@ -218,7 +247,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
       const validUrl = validatePdfUrl(message.url);
       if (!validUrl) {
-        sendResponse({ ok: false, error: "Unsupported or unverified PDF URL." });
+        sendResponse({ ok: false, error: "Unsupported or unverified document URL." });
         return;
       }
 
@@ -227,6 +256,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return;
       }
 
+      const urlExt = getDocExtension(validUrl.pathname) || getDocExtension(validUrl.search) || "pdf";
       let chosenName = message.filename;
       if (!chosenName) {
         try {
@@ -234,15 +264,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           if (dispMatch && dispMatch[1]) {
             chosenName = decodeURIComponent(dispMatch[1]);
           } else {
-            const rawEnd = decodeURIComponent(validUrl.pathname.split("/").pop() || "Document.pdf");
+            const rawEnd = decodeURIComponent(validUrl.pathname.split("/").pop() || `Document.${urlExt}`);
             chosenName = rawEnd.replace(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[._\-\s]*/i, "");
           }
         } catch {
-          chosenName = "Document.pdf";
+          chosenName = `Document.${urlExt}`;
         }
       }
 
-      const finalName = sanitizeFilename(chosenName);
+      const finalName = sanitizeFilename(chosenName, urlExt);
       const subfolderPath = `Parul eLearning PDFs/${finalName}`;
       const baseOptions = {
         url: validUrl.href,

@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { SAMPLE_PDF, startLocalConnectProxy, startMockHttpsServer, waitUntil } from "./helpers/portal.mjs";
+import { SAMPLE_PDF, SAMPLE_PPTX, startLocalConnectProxy, startMockHttpsServer, waitUntil } from "./helpers/portal.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const EXT_DIR = path.join(ROOT, "extensions", "chrome");
@@ -240,6 +240,44 @@ async function main() {
       return items.find(it => it.state === "complete" && it.filename.includes("Operating Systems"));
     }, "Expected Operating Systems uppercase .PDF download item in chrome.downloads", 6000);
     assert.ok(fs.readFileSync(opDlItem.filename).equals(SAMPLE_PDF), "Operating Systems downloaded PDF contents mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c7/react-spa", { waitUntil: "domcontentloaded" });
+    await page.evaluate(() => window.__spaReady);
+    await waitForToggleClass(cdp, "active-state");
+    assert.equal(await getShadowNodeText(cdp, n => hasClass(n, "btn-text")), "Download PDF");
+    await clickShadowNode(cdp, n => hasClass(n, "active-state"));
+    await waitUntil(async () => (await hasAttribute(cdp, n => hasClass(n, "panel"), "hidden")) === false, "c7 PDF panel timeout");
+    const c7PdfName = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.equal(c7PdfName, "Applied Physics - Unit 1 - Band Structures.pdf");
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const c7PdfDl = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Band Structures.pdf"));
+    }, "Expected c7 SPA PDF over >250 buffer download", 6000);
+    assert.ok(fs.readFileSync(c7PdfDl.filename).equals(SAMPLE_PDF), "c7 SPA PDF bytes mismatch");
+
+    await page.evaluate(() => window.switchToPpt());
+    await waitUntil(async () => (await getShadowNodeText(cdp, n => hasClass(n, "btn-text"))) === "Download PPT", "c7 PPTX toggle label timeout");
+    const c7PptName = await getShadowNodeText(cdp, n => hasClass(n, "doc-filename"));
+    assert.equal(c7PptName, "Applied Physics - Unit 2 Slides.pptx");
+    const pagesBeforePpt = context.pages().length;
+    await clickShadowNode(cdp, n => n.nodeName === "BUTTON" && hasClass(n, "btn-primary"));
+    const c7PptDl = await waitUntil(async () => {
+      const items = await sw.evaluate(() => new Promise(r => chrome.downloads.search({}, r)));
+      return items.find(it => it.state === "complete" && it.filename.includes("Unit 2 Slides.pptx"));
+    }, "Expected c7 PPTX Office Viewer download", 6000);
+    assert.equal(context.pages().length, pagesBeforePpt);
+    assert.ok(fs.readFileSync(c7PptDl.filename).equals(SAMPLE_PPTX), "c7 PPTX bytes mismatch");
+
+    await page.evaluate(() => window.switchToNotes());
+    await waitForToggleClass(cdp, "idle-state");
+
+    await page.evaluate(() => window.switchBackToUnit1Pdf());
+    await waitForToggleClass(cdp, "active-state");
+    assert.equal(await getShadowNodeText(cdp, n => hasClass(n, "btn-text")), "Download PDF");
+
+    await page.evaluate(() => window.leaveClv2Viewer());
+    await waitForToggleClass(cdp, "idle-state");
 
     assert.equal(pageErrors.length, 0, `Unexpected page errors: ${pageErrors.join("; ")}`);
     console.log("Chrome extension E2E tests passed.");

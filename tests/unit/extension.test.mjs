@@ -177,6 +177,24 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
     );
     assert.ok(content.resolvePdfCandidate("https://elearning.paruluniversity.ac.in/files/Unit%201%2Epdf?token=1"));
     assert.ok(content.resolvePdfCandidate("https://elearning.paruluniversity.ac.in/files/LECTURE_05.PDF?token=1"));
+    const signedPptx =
+      "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-optoelectronics.pptx?Signature=ppt1";
+    assert.equal(content.resolvePdfCandidate(signedPptx), signedPptx);
+    assert.equal(
+      content.resolvePdfCandidate(`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(signedPptx)}`),
+      signedPptx
+    );
+    assert.ok(content.resolvePdfCandidate("https://uploads.edorer.com/slides/Deck.ppt?dl=1"));
+    assert.equal(content.resolvePdfCandidate("https://uploads.edorer.com/docs/Syllabus.docx?dl=1"), null);
+    assert.equal(content.resolvePdfCandidate("https://uploads.edorer.com/sheets/Marks.xlsx"), null);
+    assert.equal(
+      content.resolvePdfCandidate("https://edorer-elearning-parul-c5bfac.sgp1.cdn.digitaloceanspaces.com/branding/parul-logo.png"),
+      null
+    );
+    assert.equal(
+      content.resolvePdfCandidate("https://edorer-elearning-parul-c5bfac.sgp1.cdn.digitaloceanspaces.com/uploads/2ad929958246d775.png"),
+      null
+    );
     assert.ok(content.resolvePdfCandidate("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:443/a.pdf"));
     assert.equal(content.resolvePdfCandidate("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com:8443/a.pdf"), null);
     assert.equal(content.resolvePdfCandidate("https://user:pass@edorer-parul-elearning.sgp1.digitaloceanspaces.com/a.pdf"), null);
@@ -196,6 +214,20 @@ test("validatePdfUrl and resolvePdfCandidate across all three extensions handle 
 
   const relWrapped = "https://elearning.paruluniversity.ac.in/viewer?file=%2Fdocs%2Fnotes.pdf";
   assert.equal(validatePdfUrl(relWrapped)?.href, "https://elearning.paruluniversity.ac.in/docs/notes.pdf");
+
+  const officeWrappedPptx =
+    "https://view.officeapps.live.com/op/embed.aspx?src=" +
+    encodeURIComponent("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/unit-2.pptx?Signature=s1");
+  assert.equal(
+    validatePdfUrl(officeWrappedPptx)?.href,
+    "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/unit-2.pptx?Signature=s1"
+  );
+  assert.ok(validatePdfUrl("https://uploads.edorer.com/files/Lecture_1.ppt"));
+  assert.equal(validatePdfUrl("https://uploads.edorer.com/files/Lab_Manual.docx"), null);
+  assert.equal(
+    validatePdfUrl("https://edorer-elearning-parul-c5bfac.sgp1.cdn.digitaloceanspaces.com/branding/parul-logo.png"),
+    null
+  );
 
   const badPct = "https://elearning.paruluniversity.ac.in/files/Unit%ZZ.pdf";
   assert.ok(validatePdfUrl(badPct));
@@ -231,9 +263,12 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
     assert.equal(sanitizeFilename(reserved), `${reserved}_doc.pdf`);
     assert.equal(sanitizeFilename(`${reserved}.pdf`), `${reserved}_doc.pdf`);
     assert.equal(sanitizeFilename(`${reserved} .pdf`), `${reserved}_doc.pdf`);
+    assert.equal(sanitizeFilename(`${reserved}.pptx`), `${reserved}_doc.pptx`);
   }
 
   assert.equal(sanitizeFilename("Unit 1..pdf"), "Unit 1.pdf");
+  assert.equal(sanitizeFilename("Unit 2 Slides.pptx"), "Unit 2 Slides.pptx");
+  assert.equal(sanitizeFilename("Syllabus.ppt"), "Syllabus.ppt");
   assert.equal(sanitizeFilename("Notes - .pdf"), "Notes.pdf");
   assert.equal(sanitizeFilename("   "), "Document.pdf");
   assert.equal(sanitizeFilename("...---___"), "Document.pdf");
@@ -283,6 +318,14 @@ test("sanitizeFilename, cleanBaseSlug, and computeCleanFilename handle UUIDs, in
     assert.equal(
       content.computeCleanFilename("Data Structures", "Unit 1", "fallback"),
       "Data Structures - Unit 1.pdf"
+    );
+    assert.equal(
+      content.computeCleanFilename("Applied Physics", "Unit 2 Slides", "fallback", "pptx"),
+      "Applied Physics - Unit 2 Slides.pptx"
+    );
+    assert.equal(
+      content.cleanBaseSlug("2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-optoelectronics.pptx"),
+      "unit-2-optoelectronics"
     );
     assert.equal(content.computeCleanFilename("Unit 1.", "", "fallback"), "Unit 1.pdf");
     assert.ok(content.computeCleanFilename("A".repeat(200), "", "fallback").length <= 150);
@@ -418,6 +461,18 @@ test("service-worker message handler covers downloads, fallbacks, errors, and ta
       validSender
     );
     assert.equal(badIdRes.response.ok, false);
+
+    const swPptxRes = await invokeSwMessage(
+      messageListener,
+      {
+        type: "DOWNLOAD_PARUL_PDF",
+        url: "https://view.officeapps.live.com/op/embed.aspx?src=" + encodeURIComponent("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-optoelectronics.pptx"),
+        filename: "Applied Physics - Unit 2 Slides.pptx",
+      },
+      validSender
+    );
+    assert.equal(swPptxRes.response.ok, true);
+    assert.equal(swPptxRes.response.filename, "Applied Physics - Unit 2 Slides.pptx");
 
     const unauthRes = await invokeSwMessage(
       messageListener,
@@ -893,5 +948,70 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
       assert.equal(ctx2.__uiTest.getState().isDownloading, false);
       assert.match(ctx2.__uiTest.getUi().statusEl.textContent, /Downloaded:/);
     }
+
+    const domClv2 = makeMockDom();
+    const clv2Root = domClv2.document.createElement("div");
+    const clv2Viewer = domClv2.document.createElement("div");
+    const viewerTitleEl = { textContent: "Unit 2 Slides" };
+    const viewerKindEl = { textContent: "Slides" };
+    const officeIfrEl = {
+      tagName: "IFRAME",
+      isConnected: true,
+      hidden: false,
+      offsetWidth: 400,
+      offsetHeight: 300,
+      attributes: { src: `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-slides.pptx")}` },
+      getAttribute(k) { return this.attributes[k] || null; },
+    };
+    const crumbEls = [
+      { textContent: "Subjects" },
+      { textContent: "303105202 Applied Physics" },
+      { textContent: "Unit 2" },
+    ];
+    clv2Viewer.isConnected = true;
+    clv2Viewer.offsetWidth = 800;
+    clv2Viewer.offsetHeight = 600;
+    clv2Viewer.querySelector = sel => {
+      if (sel === ".clv2__viewer-title") return viewerTitleEl;
+      if (sel === ".clv2__viewer-kind") return viewerKindEl;
+      if (sel === ".clv2__viewer-body--doc, .clv2__viewer-body--link, .clv2__viewer-body--embed") return { isConnected: true, hidden: false, offsetWidth: 800, offsetHeight: 400, getAttribute: () => null };
+      return null;
+    };
+    clv2Viewer.querySelectorAll = () => [officeIfrEl];
+    clv2Root.querySelector = sel => {
+      if (sel === ".clv2__viewer") return clv2Viewer;
+      if (sel === ".clv2__viewer-title") return viewerTitleEl;
+      return null;
+    };
+    clv2Root.querySelectorAll = sel => (sel === ".clv2__crumbs .clv2__crumb" ? crumbEls : []);
+    domClv2.document.querySelector = sel => {
+      if (sel === ".clv2") return clv2Root;
+      if (sel === ".clv2__viewer-kind") return viewerKindEl;
+      return null;
+    };
+    domClv2.document.querySelectorAll = () => [];
+    const ctxClv2 = vm.createContext({
+      chrome: chromeSuccess,
+      location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/c7/student", pathname: "/classrooms/c7/student" },
+      document: domClv2.document,
+      window: { addEventListener: () => {}, removeEventListener: () => {} },
+      performance: { now: () => 500, getEntriesByType: () => [], setResourceTimingBufferSize: () => {}, addEventListener: () => {} },
+      MutationObserver: class { observe() {} },
+      PerformanceObserver: class { observe() {} },
+      URL: MockBlobUrl,
+      URLSearchParams,
+      Date,
+      fetch: async () => ({ ok: true, headers: { get: () => "application/vnd.openxmlformats-officedocument.presentationml.presentation" }, blob: async () => ({ size: 64 }) }),
+      setTimeout,
+      clearTimeout,
+      setInterval: () => 0,
+      console,
+    });
+    vm.runInContext(hooked, ctxClv2);
+    const clv2State = ctxClv2.__uiTest.getState().activePdf;
+    assert.ok(clv2State, `${target}: .clv2 Office iframe PPTX must activate widget`);
+    assert.equal(clv2State.ext, "pptx");
+    assert.equal(clv2State.filename, "Applied Physics - Unit 2 Slides.pptx");
+    assert.equal(ctxClv2.__uiTest.getUi().downloadBtn.textContent, "⬇ Download PPT");
   }
 });

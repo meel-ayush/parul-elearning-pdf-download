@@ -10,6 +10,9 @@ export const SAMPLE_PDF = Buffer.from(
   "utf8"
 );
 
+export const SAMPLE_PPTX = Buffer.from("PK\x03\x04MockParulPptxSlidesPayload", "binary");
+const SAMPLE_PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
 const ALLOWED_PROXY_HOSTS = new Set([
   "elearning.paruluniversity.ac.in:443",
   "edorer-parul-elearning.sgp1.digitaloceanspaces.com:443",
@@ -200,6 +203,113 @@ export function startMockHttpsServer() {
       return;
     }
 
+    if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/classrooms/c7/react-spa") {
+      const unit1Pdf =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/3db74cdf-c386-47b3-b78c-427734377e1d-unit-1-band-structures.pdf?Signature=spa1";
+      const unit2Pptx =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/important/2104459e-52a2-4c36-bdfd-bc1bed9ec606-unit-2-optoelectronics.pptx?Signature=spa2";
+      const logoPng =
+        "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/branding/parul-logo.png";
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html>
+<head><title>Elearning Parul University</title></head>
+<body>
+  <div class="cstu-page">
+    <header class="cstu-page__bar">
+      <button type="button" class="back-btn" aria-label="Back">Back</button>
+      <span class="cstu-page__name">Sem 2 Physics Classroom</span>
+    </header>
+    <div class="cstu-page__body">
+      <div class="clv2">
+        <main class="clv2__main">
+          <div class="clv2__toolbar">
+            <button type="button" class="clv2__back" aria-label="Back to Unit 1">Back</button>
+            <nav class="clv2__crumbs" aria-label="Breadcrumb">
+              <button type="button" class="clv2__crumb">Subjects</button>
+              <button type="button" class="clv2__crumb">303105202 Applied Physics</button>
+              <span class="clv2__crumb is-current" aria-current="page">Unit 1</span>
+            </nav>
+          </div>
+          <img src="${logoPng}" alt="Parul Logo" width="24" height="24" />
+          <div id="viewer-slot">
+            <div class="clv2__viewer">
+              <header class="clv2__viewer-head">
+                <button type="button" class="clv2__viewer-back" aria-label="Back to topic">← Back</button>
+                <h2 class="clv2__viewer-title">Unit 1 - Band Structures</h2>
+                <span class="clv2__viewer-kind">PDF</span>
+              </header>
+              <div class="clv2__viewer-body clv2__viewer-body--pdf">
+                <div class="fpv"><canvas width="400" height="500"></canvas></div>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+  <script>
+    window.__spaReady = (async () => {
+      for (let i = 0; i < 270; i++) {
+        await fetch("/api/ping?i=" + i);
+      }
+      await fetch(${JSON.stringify(unit1Pdf)}).then(r => r.arrayBuffer());
+      return true;
+    })();
+    window.switchToPpt = function() {
+      document.getElementById("viewer-slot").innerHTML = \`
+        <div class="clv2__viewer">
+          <header class="clv2__viewer-head">
+            <button type="button" class="clv2__viewer-back" aria-label="Back to topic">← Back</button>
+            <h2 class="clv2__viewer-title">Unit 2 Slides</h2>
+            <span class="clv2__viewer-kind">Slides</span>
+          </header>
+          <div class="clv2__viewer-body clv2__viewer-body--doc">
+            <iframe src="https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(unit2Pptx)}" title="Unit 2 Slides"></iframe>
+          </div>
+        </div>\`;
+    };
+    window.switchToNotes = function() {
+      document.getElementById("viewer-slot").innerHTML = \`
+        <div class="clv2__viewer">
+          <header class="clv2__viewer-head">
+            <button type="button" class="clv2__viewer-back" aria-label="Back to topic">← Back</button>
+            <h2 class="clv2__viewer-title">Lecture Summary</h2>
+            <span class="clv2__viewer-kind">Notes</span>
+          </header>
+          <div class="clv2__viewer-body clv2__viewer-body--text">
+            <p>Read textbook chapter 2.</p>
+          </div>
+        </div>\`;
+    };
+    window.switchBackToUnit1Pdf = function() {
+      document.getElementById("viewer-slot").innerHTML = \`
+        <div class="clv2__viewer">
+          <header class="clv2__viewer-head">
+            <button type="button" class="clv2__viewer-back" aria-label="Back to topic">← Back</button>
+            <h2 class="clv2__viewer-title">Unit 1 - Band Structures</h2>
+            <span class="clv2__viewer-kind">PDF</span>
+          </header>
+          <div class="clv2__viewer-body clv2__viewer-body--pdf">
+            <div class="fpv"><canvas width="400" height="500"></canvas></div>
+          </div>
+        </div>\`;
+    };
+    window.leaveClv2Viewer = function() {
+      document.getElementById("viewer-slot").innerHTML = '<div class="clv2__cards"><article class="clv2__content">Unit 1</article></div>';
+    };
+  </script>
+</body>
+</html>`);
+      return;
+    }
+
+    if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/api/ping") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end("{}");
+      return;
+    }
+
     if (host === "elearning.paruluniversity.ac.in" && url.pathname === "/viewer.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end("<!doctype html><html><body>Viewer Frame</body></html>");
@@ -213,6 +323,26 @@ export function startMockHttpsServer() {
         "Access-Control-Allow-Origin": "*",
       });
       res.end(SAMPLE_PDF);
+      return;
+    }
+
+    if (host === "edorer-parul-elearning.sgp1.digitaloceanspaces.com" && url.pathname.toLowerCase().endsWith(".pptx")) {
+      res.writeHead(200, {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "Content-Length": SAMPLE_PPTX.length,
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(SAMPLE_PPTX);
+      return;
+    }
+
+    if (host === "edorer-parul-elearning.sgp1.digitaloceanspaces.com" && url.pathname.toLowerCase().endsWith(".png")) {
+      res.writeHead(200, {
+        "Content-Type": "image/png",
+        "Content-Length": SAMPLE_PNG.length,
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.end(SAMPLE_PNG);
       return;
     }
 
