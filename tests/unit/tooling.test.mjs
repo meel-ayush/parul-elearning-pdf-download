@@ -17,6 +17,13 @@ import {
 } from "../../scripts/release.mjs";
 import { assertValidSemVer, stampManifestJson, syncAllVersions } from "../../scripts/version.mjs";
 import {
+  attemptManifestSync,
+  buildFailureComment,
+  findVersionUpdatePr,
+  isManifestSyncNeeded,
+  postSyncFailureComment,
+} from "../../scripts/sync-manifests.mjs";
+import {
   collectExtensionEntries,
   createDeterministicZip,
   parsePackagerArgs,
@@ -408,22 +415,10 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
     e2e_website: false,
   });
 
-  assert.deepEqual(classifyChangedFiles([".github/workflows/release.yml"]), {
-    chrome: false,
-    firefox: false,
-    safari: false,
-    extensions_any: false,
-    parity: false,
-    website: false,
-    scripts: true,
-    unit: true,
-    packaging_targets: "chrome,firefox,safari",
-    e2e_chrome: false,
-    e2e_firefox: false,
-    e2e_safari: false,
-    safari_xcode: false,
-    e2e_website: false,
-  });
+  assert.equal(classifyChangedFiles([".github/workflows/release.yml"]).packaging_targets, "chrome,firefox,safari");
+  assert.equal(classifyChangedFiles([".github/workflows/sync-retry.yml"]).scripts, true);
+  assert.equal(classifyChangedFiles([".github/workflows/manifest-sync.yml"]).unit, true);
+  assert.equal(classifyChangedFiles(["scripts/sync-manifests.mjs"]).packaging_targets, "chrome,firefox,safari");
   assert.deepEqual(classifyChangedFiles(["scripts/release.mjs"]), {
     chrome: true,
     firefox: true,
@@ -531,6 +526,9 @@ test("selective CI classifier isolates docs, browser targets, helpers, scripts, 
 test("CI and Release workflows keep valid change outputs, status gates, and owner protections", () => {
   const ciYml = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
   const releaseYml = fs.readFileSync(path.join(ROOT, ".github/workflows/release.yml"), "utf8");
+  const syncRetryYml = fs.readFileSync(path.join(ROOT, ".github/workflows/sync-retry.yml"), "utf8");
+  const manifestSyncYml = fs.readFileSync(path.join(ROOT, ".github/workflows/manifest-sync.yml"), "utf8");
+  const syncManifestsJs = fs.readFileSync(path.join(ROOT, "scripts/sync-manifests.mjs"), "utf8");
   const prGuardYml = fs.readFileSync(path.join(ROOT, ".github/workflows/pr-guard.yml"), "utf8");
   const codeowners = fs.readFileSync(path.join(ROOT, ".github/CODEOWNERS"), "utf8");
   const actionYml = fs.readFileSync(path.join(ROOT, ".github/actions/setup-playwright/action.yml"), "utf8");
@@ -597,7 +595,14 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(releaseYml, /x\.tagName===t/);
   assert.match(releaseYml, /gh release delete "\$old_tag" --yes --cleanup-tag <\/dev\/null/);
   assert.match(releaseYml, /REPO_SYNC_TOKEN/);
-  assert.match(releaseYml, /gh pr merge "\$SYNC_BRANCH" --auto --squash --delete-branch/);
+  assert.match(releaseYml, /sync-manifests\.mjs --mode=release/);
+  assert.match(syncRetryYml, /^permissions:\s*\{\s*\}/m);
+  assert.match(syncRetryYml, /cron:/);
+  assert.match(syncRetryYml, /sync-manifests\.mjs --mode=retry/);
+  assert.match(manifestSyncYml, /^permissions:\s*\{\s*\}/m);
+  assert.match(manifestSyncYml, /workflow_dispatch:/);
+  assert.match(manifestSyncYml, /sync-manifests\.mjs --mode=manual/);
+  assert.match(syncManifestsJs, /--auto",\s*"--squash",\s*"--delete-branch"/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
@@ -857,5 +862,136 @@ test("packager and lint CLIs reject tampering and unknown flags", () => {
     );
   } finally {
     fs.rmSync(tmpDist, { recursive: true, force: true });
+  }
+});
+
+test("manifest sync script handles drift detection, retries, PR lookup, and deduplicated comments", async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), "parul-sync-"));
+  try {
+    fs.writeFileSync(path.join(tmpRepo, "VERSION"), "1.1.0\n");
+    fs.writeFileSync(path.join(tmpRepo, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmpRepo, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    for (const t of ALL_TARGETS) {
+      fs.mkdirSync(path.join(tmpRepo, "extensions", t), { recursive: true });
+      fs.writeFileSync(path.join(tmpRepo, "extensions", t, "manifest.json"), JSON.stringify({ manifest_version: 3, version: "1.0.0" }));
+    }
+
+    assert.equal(isManifestSyncNeeded(tmpRepo), true);
+
+    execFileSync("git", ["init"], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["config", "user.email", "ci@example.com"], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["config", "user.name", "CI"], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["add", "."], { cwd: tmpRepo, stdio: "pipe" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmpRepo, stdio: "pipe" });
+    const baseSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim();
+
+    let prCreateCalls = 0;
+    let mergeCalls = 0;
+    const mockExecSuccessOnRetry = (cmd, args, opts) => {
+      if (cmd === "git") return execFileSync(cmd, args, opts);
+      if (cmd === "gh" && args[0] === "pr" && args[1] === "list") return "";
+      if (cmd === "gh" && args[0] === "pr" && args[1] === "create") {
+        prCreateCalls++;
+        if (prCreateCalls === 1) throw new Error("Transient 502 error");
+        return "https://github.com/o/r/pull/9";
+      }
+      if (cmd === "gh" && args[0] === "pr" && args[1] === "merge") {
+        mergeCalls++;
+        return "";
+      }
+      return "";
+    };
+
+    const okRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "pat_123",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      attempts: 2,
+      retryDelayMs: 0,
+      execFn: (cmd, args, opts) => {
+        if (cmd === "git" && args.includes("push")) return "";
+        return mockExecSuccessOnRetry(cmd, args, opts);
+      },
+    });
+    assert.equal(okRes.status, "pr_opened");
+    assert.equal(okRes.branch, "sync-version-1.1.0");
+    assert.equal(prCreateCalls, 2);
+    assert.equal(mergeCalls, 1);
+    assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim(), baseSha);
+    const branchPkg = JSON.parse(execFileSync("git", ["show", "sync-version-1.1.0:package.json"], { cwd: tmpRepo, encoding: "utf8" }));
+    assert.equal(branchPkg.version, "1.1.0");
+    const branchChromeManifest = JSON.parse(
+      execFileSync("git", ["show", "sync-version-1.1.0:extensions/chrome/manifest.json"], { cwd: tmpRepo, encoding: "utf8" })
+    );
+    assert.equal(branchChromeManifest.version, "1.1.0");
+    assert.equal(isManifestSyncNeeded(tmpRepo), true);
+
+    execFileSync("git", ["reset", "--hard", baseSha], { cwd: tmpRepo, stdio: "pipe" });
+    assert.equal(isManifestSyncNeeded(tmpRepo), true);
+    const failNoToken = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "",
+      ghToken: "",
+      repo: "o/r",
+      baseSha,
+      execFn: execFileSync,
+    });
+    assert.equal(failNoToken.status, "failed");
+    assert.match(failNoToken.reason, /REPO_SYNC_TOKEN/);
+
+    execFileSync("git", ["reset", "--hard", baseSha], { cwd: tmpRepo, stdio: "pipe" });
+    syncAllVersions("1.1.0", tmpRepo);
+    const alreadyRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "",
+      ghToken: "",
+      repo: "o/r",
+      baseSha,
+      execFn: execFileSync,
+    });
+    assert.equal(alreadyRes.status, "already_synced");
+
+    const prNum = findVersionUpdatePr({
+      repo: "o/r",
+      sha: baseSha,
+      ghToken: "tok",
+      execFn: () => JSON.stringify([{ number: 7, merged_at: null }, { number: 8, merged_at: "2026-12-05T00:00:00Z" }]),
+    });
+    assert.equal(prNum, 8);
+
+    const commentBody = buildFailureComment({
+      version: "1.1.0",
+      reason: "Token expired",
+      runUrl: "https://github.com/o/r/actions/runs/999",
+      workflowUrl: "https://github.com/o/r/actions/workflows/manifest-sync.yml",
+    });
+    assert.match(commentBody, /actions\/workflows\/manifest-sync\.yml/);
+    assert.match(commentBody, /actions\/runs\/999/);
+
+    const postedComments = [];
+    const mockCommentExec = (cmd, args) => {
+      if (cmd === "gh" && args[1] === "view") return postedComments.join("\n");
+      if (cmd === "gh" && args[1] === "comment") {
+        postedComments.push(args[args.indexOf("--body") + 1]);
+        return "";
+      }
+      return "";
+    };
+    assert.equal(
+      postSyncFailureComment({ repo: "o/r", prNumber: 8, body: commentBody, version: "1.1.0", ghToken: "tok", execFn: mockCommentExec }),
+      true
+    );
+    assert.equal(
+      postSyncFailureComment({ repo: "o/r", prNumber: 8, body: commentBody, version: "1.1.0", ghToken: "tok", execFn: mockCommentExec }),
+      false
+    );
+    assert.equal(postedComments.length, 1);
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
 });

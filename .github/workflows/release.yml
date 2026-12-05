@@ -253,6 +253,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
+      actions: write
       contents: write
     environment:
       name: production
@@ -282,55 +283,19 @@ jobs:
           fi
 
           node scripts/verify-zips.mjs --version="$VERSION"
-          node scripts/version.mjs "$VERSION"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           RELEASE_TARGET="$GITHUB_SHA"
-          SYNC_NOTE=""
-          if ! git diff --quiet; then
-            git add VERSION package.json package-lock.json extensions/*/manifest.json
-            if [ -n "${SYNC_TOKEN:-}" ]; then
-              SYNC_BRANCH="sync-version-${VERSION}"
-              git checkout -B "$SYNC_BRANCH"
-              git commit -m "Sync manifest versions for ${TAG}"
-              AUTH_B64=$(printf 'x-access-token:%s' "$SYNC_TOKEN" | base64 -w0)
-              echo "::add-mask::${AUTH_B64}"
-              if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_B64}" push -f origin "HEAD:refs/heads/${SYNC_BRANCH}"; then
-                EXISTING_PR=$(GH_TOKEN="$SYNC_TOKEN" gh pr list --head "$SYNC_BRANCH" --base main --state open --json number --jq '.[0].number // empty' || true)
-                PR_READY="true"
-                if [ -z "$EXISTING_PR" ]; then
-                  if ! GH_TOKEN="$SYNC_TOKEN" gh pr create \
-                    --base main \
-                    --head "$SYNC_BRANCH" \
-                    --title "Sync manifest versions to ${TAG}" \
-                    --body "Update package metadata and extension manifests to match VERSION for ${TAG}."; then
-                    PR_READY="false"
-                  fi
-                fi
-                if [ "$PR_READY" = "true" ]; then
-                  GH_TOKEN="$SYNC_TOKEN" gh pr merge "$SYNC_BRANCH" --auto --squash --delete-branch || true
-                  SYNC_NOTE="Opened sync PR from \`${SYNC_BRANCH}\` to update main manifests once CI passes."
-                else
-                  SYNC_NOTE="Pushed \`${SYNC_BRANCH}\` but could not open the sync PR automatically (check REPO_SYNC_TOKEN Pull requests permission); release ZIPs still have v${VERSION}."
-                fi
-              else
-                SYNC_NOTE="Could not push sync branch for v${VERSION}; release ZIPs still have v${VERSION}."
-              fi
-              git checkout "$GITHUB_SHA"
-            else
-              git commit -m "Sync manifests for ${TAG} [skip ci]"
-              GH_B64=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-              echo "::add-mask::${GH_B64}"
-              if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${GH_B64}" push origin HEAD:main; then
-                RELEASE_TARGET=$(git rev-parse HEAD)
-              else
-                echo "Info: main blocks direct pushes; tagging ${GITHUB_SHA::7}."
-                SYNC_NOTE="Release ZIPs are stamped at v${VERSION}. Source manifests on main kept the older version because main blocks direct pushes (add \`REPO_SYNC_TOKEN\` in the \`production\` environment to auto-open a sync PR)."
-                git reset --hard "$GITHUB_SHA"
-              fi
-            fi
+          {
+            echo "### Published Stable Release \`$TAG\`"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          node scripts/sync-manifests.mjs --mode=release --version="$VERSION" --target-file=dist/RELEASE_TARGET
+          if [ -f dist/RELEASE_TARGET ]; then
+            RELEASE_TARGET=$(tr -d ' \t\r\n' < dist/RELEASE_TARGET)
+            rm -f dist/RELEASE_TARGET
           fi
 
           gh release create "$TAG" \
@@ -348,14 +313,3 @@ jobs:
               gh release delete "$old_tag" --yes --cleanup-tag </dev/null || true
             fi
           done
-
-          {
-            echo "### Published Stable Release \`$TAG\`"
-            if [ -n "$SYNC_NOTE" ]; then
-              echo ""
-              echo "> **Note:** $SYNC_NOTE"
-            fi
-            echo '```text'
-            cat dist/SHA256SUMS.txt
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"

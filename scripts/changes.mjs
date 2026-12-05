@@ -23,7 +23,7 @@ export function classifyChangedFiles(files) {
   const lintScript = matches([/^scripts\/lint\.mjs$/]);
   const zipScripts = matches([/^scripts\/(zip|build-zips|verify-zips)\.mjs$/]);
   const configScript = matches([/^scripts\/config\.mjs$/]);
-  const releaseScripts = matches([/^scripts\/(version|release)\.mjs$/, /^VERSION$/]) || configScript;
+  const releaseScripts = matches([/^scripts\/(version|release|sync-manifests)\.mjs$/, /^VERSION$/]) || configScript;
   const changesScript = matches([/^scripts\/changes\.mjs$/]);
   const unitTests = matches([/^tests\/unit\//]);
   const e2eHelpers = matches([/^tests\/e2e\/helpers\//]);
@@ -36,7 +36,7 @@ export function classifyChangedFiles(files) {
   const gitattributes = matches([/^\.gitattributes$/]);
   const ciWorkflow = matches([/^\.github\/workflows\/ci\.yml$/]);
   const setupAction = matches([/^\.github\/actions\//]);
-  const releaseWorkflow = matches([/^\.github\/workflows\/release\.yml$/]);
+  const releaseWorkflow = matches([/^\.github\/workflows\/(?:release|sync-retry|manifest-sync)\.yml$/]);
   const guardGovernance = matches([/^\.github\/workflows\/pr-guard\.yml$/, /^\.github\/CODEOWNERS$/]);
   const ciCore = pkg || ciWorkflow || changesScript;
 

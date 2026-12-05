@@ -1,0 +1,37 @@
+name: Sync Manifests Retry
+
+on:
+  schedule:
+    - cron: "15 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: manifest-sync-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  retry-sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+    environment:
+      name: production
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_TOKEN: ${{ secrets.REPO_SYNC_TOKEN }}
+        run: node scripts/sync-manifests.mjs --mode=retry
