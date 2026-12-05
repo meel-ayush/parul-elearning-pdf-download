@@ -98,6 +98,25 @@ function buildBasicHeader(token) {
   return `AUTHORIZATION: basic ${b64}`;
 }
 
+export function getLastStableReleaseTimeSec({ repo, ghToken, rootDir = ROOT, execFn = execFileSync }) {
+  if (repo && ghToken) {
+    try {
+      const raw = execFn(
+        "gh",
+        ["run", "list", "--repo", repo, "--workflow", "release.yml", "--branch", "main", "--event", "push", "--limit", "1", "--json", "updatedAt"],
+        { encoding: "utf8", env: { ...process.env, GH_TOKEN: ghToken }, stdio: ["ignore", "pipe", "pipe"] }
+      );
+      const runs = JSON.parse(raw || "[]");
+      const tsMs = runs[0]?.updatedAt ? Date.parse(runs[0].updatedAt) : NaN;
+      if (Number.isFinite(tsMs)) {
+        return Math.floor(tsMs / 1000);
+      }
+    } catch {
+    }
+  }
+  return getLastVersionChangeCommit(rootDir, execFn).commitTimeSec;
+}
+
 export async function attemptManifestSync({
   rootDir = ROOT,
   version = readVersionFile(rootDir),
@@ -113,17 +132,44 @@ export async function attemptManifestSync({
     return { status: "already_synced", note: `All manifests already match v${version}.` };
   }
 
-  syncAllVersions(version, rootDir);
-  const trackedFiles = ["VERSION", "package.json", "package-lock.json", ...TARGETS.map(t => `extensions/${t}/manifest.json`)]
-    .filter(rel => fs.existsSync(path.join(rootDir, rel)));
-  execFn("git", ["add", ...trackedFiles], {
-    cwd: rootDir,
-    stdio: "pipe",
-  });
-
   const tag = `v${version}`;
   if (syncToken) {
     const syncBranch = `sync-version-${version}`;
+    const ghSyncEnv = { ...process.env, GH_TOKEN: syncToken };
+    try {
+      const alreadyOpenPr = repo
+        ? execFn(
+            "gh",
+            ["pr", "list", "--repo", repo, "--head", syncBranch, "--base", "main", "--state", "open", "--json", "number", "--jq", ".[0].number // empty"],
+            { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
+          ).trim()
+        : "";
+      if (alreadyOpenPr) {
+        try {
+          execFn("gh", ["pr", "merge", syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+            encoding: "utf8",
+            env: ghSyncEnv,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        } catch {
+        }
+        return {
+          status: "pr_opened",
+          branch: syncBranch,
+          note: `Sync PR #${alreadyOpenPr} (${syncBranch}) is already open and waiting on CI.`,
+        };
+      }
+    } catch {
+    }
+
+    syncAllVersions(version, rootDir);
+    const trackedFiles = ["VERSION", "package.json", "package-lock.json", ...TARGETS.map(t => `extensions/${t}/manifest.json`)]
+      .filter(rel => fs.existsSync(path.join(rootDir, rel)));
+    execFn("git", ["add", ...trackedFiles], {
+      cwd: rootDir,
+      stdio: "pipe",
+    });
+
     execFn("git", ["checkout", "-B", syncBranch], { cwd: rootDir, stdio: "pipe" });
     execFn("git", ["commit", "-m", `Sync manifest versions for ${tag}`], { cwd: rootDir, stdio: "pipe" });
 
@@ -136,11 +182,10 @@ export async function attemptManifestSync({
           ["-c", `http.https://github.com/.extraheader=${authHeader}`, "push", "-f", "origin", `HEAD:refs/heads/${syncBranch}`],
           { cwd: rootDir, stdio: "pipe" }
         );
-        const env = { ...process.env, GH_TOKEN: syncToken };
         const existing = execFn(
           "gh",
           ["pr", "list", "--repo", repo, "--head", syncBranch, "--base", "main", "--state", "open", "--json", "number", "--jq", ".[0].number // empty"],
-          { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }
+          { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
         ).trim();
         if (!existing) {
           execFn(
@@ -159,13 +204,13 @@ export async function attemptManifestSync({
               "--body",
               `Update package metadata and extension manifests to match VERSION for ${tag}.`,
             ],
-            { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }
+            { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
           );
         }
         try {
           execFn("gh", ["pr", "merge", syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
             encoding: "utf8",
-            env,
+            env: ghSyncEnv,
             stdio: ["ignore", "pipe", "pipe"],
           });
         } catch {
@@ -192,6 +237,14 @@ export async function attemptManifestSync({
     }
     return { status: "failed", reason: lastReason };
   }
+
+  syncAllVersions(version, rootDir);
+  const trackedFiles = ["VERSION", "package.json", "package-lock.json", ...TARGETS.map(t => `extensions/${t}/manifest.json`)]
+    .filter(rel => fs.existsSync(path.join(rootDir, rel)));
+  execFn("git", ["add", ...trackedFiles], {
+    cwd: rootDir,
+    stdio: "pipe",
+  });
 
   if (ghToken) {
     try {
@@ -257,10 +310,10 @@ async function runCli() {
   }
 
   if (mode === "retry" && eventName === "schedule") {
-    const { commitTimeSec } = getLastVersionChangeCommit(ROOT);
-    const ageSec = Math.floor(Date.now() / 1000) - commitTimeSec;
-    if (commitTimeSec > 0 && ageSec < 40 * 60) {
-      console.log(`Waiting ~1 hour after VERSION update before retrying (${Math.round(ageSec / 60)}m elapsed).`);
+    const releaseTimeSec = getLastStableReleaseTimeSec({ repo, ghToken, rootDir: ROOT });
+    const ageSec = Math.floor(Date.now() / 1000) - releaseTimeSec;
+    if (releaseTimeSec > 0 && ageSec < 45 * 60) {
+      console.log(`Waiting ~1 hour after release workflow before retrying (${Math.round(ageSec / 60)}m elapsed).`);
       return;
     }
   }

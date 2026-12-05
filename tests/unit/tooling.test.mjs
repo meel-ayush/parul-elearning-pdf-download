@@ -20,6 +20,7 @@ import {
   attemptManifestSync,
   buildFailureComment,
   findVersionUpdatePr,
+  getLastStableReleaseTimeSec,
   isManifestSyncNeeded,
   postSyncFailureComment,
 } from "../../scripts/sync-manifests.mjs";
@@ -920,6 +921,34 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     assert.equal(okRes.branch, "sync-version-1.1.0");
     assert.equal(prCreateCalls, 2);
     assert.equal(mergeCalls, 1);
+
+    let pushCountOnOpenPr = 0;
+    const openPrRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "pat_123",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      execFn: (cmd, args) => {
+        if (cmd === "git" && args.includes("push")) {
+          pushCountOnOpenPr++;
+          return "";
+        }
+        if (cmd === "gh" && args[1] === "list") return "12";
+        return "";
+      },
+    });
+    assert.equal(openPrRes.status, "pr_opened");
+    assert.equal(pushCountOnOpenPr, 0);
+
+    const apiReleaseTime = getLastStableReleaseTimeSec({
+      repo: "o/r",
+      ghToken: "tok",
+      rootDir: tmpRepo,
+      execFn: () => JSON.stringify([{ updatedAt: "2026-12-05T10:00:00Z" }]),
+    });
+    assert.equal(apiReleaseTime, Math.floor(Date.parse("2026-12-05T10:00:00Z") / 1000));
     assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim(), baseSha);
     const branchPkg = JSON.parse(execFileSync("git", ["show", "sync-version-1.1.0:package.json"], { cwd: tmpRepo, encoding: "utf8" }));
     assert.equal(branchPkg.version, "1.1.0");
