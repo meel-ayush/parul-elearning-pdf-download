@@ -179,7 +179,9 @@ export async function attemptManifestSync({
           note: `Opened sync PR from \`${syncBranch}\` to update main manifests once CI passes.`,
         };
       } catch (err) {
-        lastReason = err?.message ? String(err.message).split(/\r?\n/)[0] : lastReason;
+        const stderrText = err?.stderr ? String(err.stderr).trim() : "";
+        const rawFirstLine = (stderrText || String(err?.message || lastReason)).split(/\r?\n/)[0];
+        lastReason = rawFirstLine.includes("extraheader") ? "Git push failed (check REPO_SYNC_TOKEN permissions)." : rawFirstLine;
         if (i < attempts && retryDelayMs > 0) {
           await new Promise(r => setTimeout(r, retryDelayMs));
         }
@@ -208,6 +210,9 @@ export async function attemptManifestSync({
     }
   }
 
+  if (baseSha) {
+    execFn("git", ["reset", "--hard", baseSha], { cwd: rootDir, stdio: "pipe" });
+  }
   return {
     status: "failed",
     reason: "REPO_SYNC_TOKEN is not configured in the production environment and main blocks direct pushes.",

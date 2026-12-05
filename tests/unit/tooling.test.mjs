@@ -942,6 +942,29 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.equal(failNoToken.status, "failed");
     assert.match(failNoToken.reason, /REPO_SYNC_TOKEN/);
+    assert.equal(isManifestSyncNeeded(tmpRepo), true);
+
+    const failWithPat = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "secret_pat_value",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      attempts: 1,
+      retryDelayMs: 0,
+      execFn: (cmd, args, opts) => {
+        if (cmd === "git" && args.includes("push")) {
+          const e = new Error("Command failed: git -c http.https://github.com/.extraheader=AUTHORIZATION: basic xxx push");
+          e.stderr = Buffer.from("remote: Permission denied to repo\n");
+          throw e;
+        }
+        return execFileSync(cmd, args, opts);
+      },
+    });
+    assert.equal(failWithPat.status, "failed");
+    assert.equal(failWithPat.reason, "remote: Permission denied to repo");
+    assert.doesNotMatch(failWithPat.reason, /extraheader|secret_pat_value/);
 
     execFileSync("git", ["reset", "--hard", baseSha], { cwd: tmpRepo, stdio: "pipe" });
     syncAllVersions("1.1.0", tmpRepo);
