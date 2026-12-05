@@ -988,6 +988,7 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.equal(okRes.status, "pr_opened");
     assert.equal(okRes.branch, "sync-manifest-versions");
+    assert.equal(okRes.prNumber, "9");
     assert.equal(prCreateCalls, 2);
     assert.equal(mergeCalls, 1);
 

@@ -227,6 +227,7 @@ export async function attemptManifestSync({
           ).trim();
         const prTitle = `Sync manifest versions to ${tag}`;
         const prBody = `Update package metadata and extension manifests to match VERSION for ${tag}.`;
+        let targetPr = existingAfterPush;
         if (existingAfterPush) {
           execFn("gh", ["pr", "edit", existingAfterPush, "--repo", repo, "--title", prTitle, "--body", prBody], {
             encoding: "utf8",
@@ -242,14 +243,18 @@ export async function attemptManifestSync({
             stdio: ["ignore", "pipe", "pipe"],
           });
         } else {
-          execFn(
+          const createdUrl = execFn(
             "gh",
             ["pr", "create", "--repo", repo, "--base", "main", "--head", syncBranch, "--title", prTitle, "--body", prBody],
             { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
-          );
+          ).trim();
+          const urlMatch = createdUrl.match(/\/pull\/(\d+)/);
+          if (urlMatch) {
+            targetPr = urlMatch[1];
+          }
         }
         try {
-          execFn("gh", ["pr", "merge", existingAfterPush || syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+          execFn("gh", ["pr", "merge", targetPr || syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
             encoding: "utf8",
             env: ghSyncEnv,
             stdio: ["ignore", "pipe", "pipe"],
@@ -262,10 +267,10 @@ export async function attemptManifestSync({
         return {
           status: "pr_opened",
           branch: syncBranch,
-          prNumber: existingAfterPush || undefined,
+          prNumber: targetPr || undefined,
           note: existingAfterPush
             ? `Updated open sync PR #${existingAfterPush} to ${tag} and queued auto-merge.`
-            : `Opened sync PR from \`${syncBranch}\` to update main manifests once CI passes.`,
+            : `Opened sync PR${targetPr ? ` #${targetPr}` : ""} from \`${syncBranch}\` to update main manifests once CI passes.`,
         };
       } catch (err) {
         const stderrText = err?.stderr ? String(err.stderr).trim() : "";
