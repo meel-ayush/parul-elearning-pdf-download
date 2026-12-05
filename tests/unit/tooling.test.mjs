@@ -752,7 +752,22 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "9.9.9", packages: { "": { version: "9.9.9" } } }));
     assert.throws(() => validateWorkflowAndTooling(tmp), /package-lock\.json version/);
 
-    fs.cpSync(path.join(ROOT, "docs"), path.join(tmp, "docs"), { recursive: true });
+    fs.mkdirSync(path.join(tmp, "docs/icons"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "docs/icons/icon-128.png"), "png");
+    const bmStub = "javascript:(function(){function isAllowed(u){return u;}function resolve(r){return r;}var url=resolve('');})();";
+    const mkDoc = extra => `<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>T</title><link rel="icon" href="icons/icon-128.png"></head><body>${extra}</body></html>`;
+    fs.writeFileSync(path.join(tmp, "docs/index.html"), mkDoc('<a href="privacy.html">Privacy</a>'));
+    fs.writeFileSync(
+      path.join(tmp, "docs/desktop.html"),
+      mkDoc(
+        ALL_TARGETS.map(
+          t => `<a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/latest/download/parul-elearning-pdf-download-${t}.zip">d</a>`
+        ).join("")
+      )
+    );
+    fs.writeFileSync(path.join(tmp, "docs/android.html"), mkDoc(`<div id="codePreview">${bmStub}</div>`));
+    fs.writeFileSync(path.join(tmp, "docs/ios.html"), mkDoc(`<div id="safariCode">${bmStub}</div><div id="chromeCode">${bmStub}</div>`));
+    fs.writeFileSync(path.join(tmp, "docs/privacy.html"), mkDoc("ok"));
     validateDocsAndBookmarklets(tmp);
     fs.writeFileSync(path.join(tmp, "README.md"), "root\n");
     const indexHtml = fs.readFileSync(path.join(tmp, "docs/index.html"), "utf8");

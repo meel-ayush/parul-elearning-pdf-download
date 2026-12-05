@@ -213,6 +213,7 @@ function stripJsComments(src) {
           out += src[i] === "\n" ? "\n" : " ";
           i++;
         }
+        out += " ";
         i += 2;
         continue;
       }
