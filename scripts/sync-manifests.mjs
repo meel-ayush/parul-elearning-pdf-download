@@ -98,6 +98,52 @@ function buildBasicHeader(token) {
   return `AUTHORIZATION: basic ${b64}`;
 }
 
+async function mergeOrEnableAutoMerge({ targetPr, repo, env, execFn, retryDelayMs = 2000 }) {
+  try {
+    const viewRaw = execFn(
+      "gh",
+      ["pr", "view", targetPr, "--repo", repo, "--json", "mergeStateStatus"],
+      { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] }
+    ).trim();
+    if (viewRaw && JSON.parse(viewRaw).mergeStateStatus === "CLEAN") {
+      execFn("gh", ["pr", "merge", targetPr, "--repo", repo, "--squash", "--delete-branch"], {
+        encoding: "utf8",
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return "merged";
+    }
+  } catch {
+  }
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      execFn("gh", ["pr", "merge", targetPr, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+        encoding: "utf8",
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return "queued";
+    } catch (err) {
+      const msg = `${err?.stderr || ""} ${err?.message || ""}`.toLowerCase();
+      if (msg.includes("clean status")) {
+        try {
+          execFn("gh", ["pr", "merge", targetPr, "--repo", repo, "--squash", "--delete-branch"], {
+            encoding: "utf8",
+            env,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          return "merged";
+        } catch {
+        }
+      }
+      if (attempt < 2 && retryDelayMs > 0) {
+        await new Promise(r => setTimeout(r, retryDelayMs));
+      }
+    }
+  }
+  return "pending";
+}
+
 export function getLastStableReleaseTimeSec({ repo, ghToken, rootDir = ROOT, execFn = execFileSync }) {
   if (repo && ghToken) {
     try {
@@ -181,19 +227,23 @@ export async function attemptManifestSync({
           } catch {
           }
           if (prHealthy) {
-            try {
-              execFn("gh", ["pr", "merge", existingPr, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
-                encoding: "utf8",
-                env: ghSyncEnv,
-                stdio: ["ignore", "pipe", "pipe"],
-              });
-            } catch {
-            }
+            const mergeState = await mergeOrEnableAutoMerge({
+              targetPr: existingPr,
+              repo,
+              env: ghSyncEnv,
+              execFn,
+              retryDelayMs: Math.min(retryDelayMs, 2000),
+            });
             return {
-              status: "pr_opened",
+              status: mergeState === "merged" ? "pr_merged" : "pr_opened",
               branch: syncBranch,
               prNumber: existingPr,
-              note: `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is waiting on CI.`,
+              note:
+                mergeState === "merged"
+                  ? `Merged open sync PR #${existingPr} (${syncBranch}) for v${version}.`
+                  : mergeState === "queued"
+                    ? `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is queued for auto-merge.`
+                    : `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is open on main.`,
             };
           }
         }
@@ -256,24 +306,26 @@ export async function attemptManifestSync({
             targetPr = urlMatch[1];
           }
         }
-        try {
-          execFn("gh", ["pr", "merge", targetPr || syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
-            encoding: "utf8",
-            env: ghSyncEnv,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
-        } catch {
-        }
+        const mergeState = await mergeOrEnableAutoMerge({
+          targetPr: targetPr || syncBranch,
+          repo,
+          env: ghSyncEnv,
+          execFn,
+          retryDelayMs: Math.min(retryDelayMs, 2000),
+        });
         if (baseSha) {
           execFn("git", ["checkout", baseSha], { cwd: rootDir, stdio: "pipe" });
         }
         return {
-          status: "pr_opened",
+          status: mergeState === "merged" ? "pr_merged" : "pr_opened",
           branch: syncBranch,
           prNumber: targetPr || undefined,
-          note: existingAfterPush
-            ? `Updated open sync PR #${existingAfterPush} to ${tag} and queued auto-merge.`
-            : `Opened sync PR${targetPr ? ` #${targetPr}` : ""} from \`${syncBranch}\` to update main manifests once CI passes.`,
+          note:
+            mergeState === "merged"
+              ? `Merged sync PR${targetPr ? ` #${targetPr}` : ""} to update main manifests to ${tag}.`
+              : existingAfterPush
+                ? `Updated open sync PR #${existingAfterPush} to ${tag}${mergeState === "queued" ? " and queued auto-merge" : ""}.`
+                : `Opened sync PR${targetPr ? ` #${targetPr}` : ""} from \`${syncBranch}\` to update main manifests${mergeState === "queued" ? " once CI passes" : ""}.`,
         };
       } catch (err) {
         const stderrText = err?.stderr ? String(err.stderr).trim() : "";

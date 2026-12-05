@@ -999,6 +999,7 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     assert.equal(mergeCalls, 1);
 
     let pushCountOnSameOpenPr = 0;
+    const sameOpenPrMergeArgs = [];
     const sameOpenPrRes = await attemptManifestSync({
       rootDir: tmpRepo,
       version: "1.1.0",
@@ -1006,6 +1007,7 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       ghToken: "gh_123",
       repo: "o/r",
       baseSha,
+      retryDelayMs: 0,
       execFn: (cmd, args) => {
         if (cmd === "git" && args.includes("push")) {
           pushCountOnSameOpenPr++;
@@ -1018,11 +1020,48 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
         if (cmd === "gh" && args[1] === "view") {
           return JSON.stringify({ mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", statusCheckRollup: [] });
         }
+        if (cmd === "gh" && args[1] === "merge") {
+          sameOpenPrMergeArgs.push(args);
+          return "";
+        }
         return "";
       },
     });
-    assert.equal(sameOpenPrRes.status, "pr_opened");
+    assert.equal(sameOpenPrRes.status, "pr_merged");
     assert.equal(pushCountOnSameOpenPr, 0);
+    assert.ok(!sameOpenPrMergeArgs[0].includes("--auto"), "Already-clean sync PR must merge directly without --auto");
+
+    let pendingOpenPrMergeArgs = [];
+    const pendingOpenPrRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "pat_123",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      retryDelayMs: 0,
+      execFn: (cmd, args) => {
+        if (cmd === "gh" && args[1] === "list") return "12";
+        if (cmd === "gh" && args[0] === "api") {
+          return Buffer.from(JSON.stringify({ version: "1.1.0" })).toString("base64");
+        }
+        if (cmd === "gh" && args[1] === "view") {
+          return JSON.stringify({ mergeable: "MERGEABLE", mergeStateStatus: "BLOCKED", statusCheckRollup: [] });
+        }
+        if (cmd === "gh" && args[1] === "merge") {
+          pendingOpenPrMergeArgs.push(args);
+          if (pendingOpenPrMergeArgs.length === 1) {
+            throw new Error("Pull request is in clean status");
+          }
+          return "";
+        }
+        return "";
+      },
+    });
+    assert.equal(pendingOpenPrRes.status, "pr_merged");
+    assert.equal(pendingOpenPrMergeArgs.length, 2);
+    assert.ok(pendingOpenPrMergeArgs[0].includes("--auto"));
+    assert.ok(!pendingOpenPrMergeArgs[1].includes("--auto"));
 
     let pushCountOnConflict = 0;
     let conflictComment = "";
