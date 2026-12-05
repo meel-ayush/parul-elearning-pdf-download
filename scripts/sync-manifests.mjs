@@ -134,30 +134,46 @@ export async function attemptManifestSync({
 
   const tag = `v${version}`;
   if (syncToken) {
-    const syncBranch = `sync-version-${version}`;
+    const syncBranch = "sync-manifest-versions";
     const ghSyncEnv = { ...process.env, GH_TOKEN: syncToken };
+    let existingPr = "";
+    let existingPrVersion = "";
     try {
-      const alreadyOpenPr = repo
+      existingPr = repo
         ? execFn(
             "gh",
             ["pr", "list", "--repo", repo, "--head", syncBranch, "--base", "main", "--state", "open", "--json", "number", "--jq", ".[0].number // empty"],
             { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
           ).trim()
         : "";
-      if (alreadyOpenPr) {
+      if (existingPr) {
         try {
-          execFn("gh", ["pr", "merge", syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
-            encoding: "utf8",
-            env: ghSyncEnv,
-            stdio: ["ignore", "pipe", "pipe"],
-          });
+          const pkgContent = execFn(
+            "gh",
+            ["api", `repos/${repo}/contents/package.json?ref=${syncBranch}`, "--jq", ".content"],
+            { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
+          ).trim();
+          if (pkgContent) {
+            existingPrVersion = JSON.parse(Buffer.from(pkgContent, "base64").toString("utf8")).version || "";
+          }
         } catch {
         }
-        return {
-          status: "pr_opened",
-          branch: syncBranch,
-          note: `Sync PR #${alreadyOpenPr} (${syncBranch}) is already open and waiting on CI.`,
-        };
+        if (existingPrVersion === version) {
+          try {
+            execFn("gh", ["pr", "merge", existingPr, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+              encoding: "utf8",
+              env: ghSyncEnv,
+              stdio: ["ignore", "pipe", "pipe"],
+            });
+          } catch {
+          }
+          return {
+            status: "pr_opened",
+            branch: syncBranch,
+            prNumber: existingPr,
+            note: `Sync PR #${existingPr} (${syncBranch}) already matches v${version} and is waiting on CI.`,
+          };
+        }
       }
     } catch {
     }
@@ -182,33 +198,38 @@ export async function attemptManifestSync({
           ["-c", `http.https://github.com/.extraheader=${authHeader}`, "push", "-f", "origin", `HEAD:refs/heads/${syncBranch}`],
           { cwd: rootDir, stdio: "pipe" }
         );
-        const existing = execFn(
-          "gh",
-          ["pr", "list", "--repo", repo, "--head", syncBranch, "--base", "main", "--state", "open", "--json", "number", "--jq", ".[0].number // empty"],
-          { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
-        ).trim();
-        if (!existing) {
+        const existingAfterPush =
+          existingPr ||
           execFn(
             "gh",
-            [
-              "pr",
-              "create",
-              "--repo",
-              repo,
-              "--base",
-              "main",
-              "--head",
-              syncBranch,
-              "--title",
-              `Sync manifest versions to ${tag}`,
-              "--body",
-              `Update package metadata and extension manifests to match VERSION for ${tag}.`,
-            ],
+            ["pr", "list", "--repo", repo, "--head", syncBranch, "--base", "main", "--state", "open", "--json", "number", "--jq", ".[0].number // empty"],
+            { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
+          ).trim();
+        const prTitle = `Sync manifest versions to ${tag}`;
+        const prBody = `Update package metadata and extension manifests to match VERSION for ${tag}.`;
+        if (existingAfterPush) {
+          execFn("gh", ["pr", "edit", existingAfterPush, "--repo", repo, "--title", prTitle, "--body", prBody], {
+            encoding: "utf8",
+            env: ghSyncEnv,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+          const updateNote = existingPrVersion
+            ? `Updated this sync PR from \`v${existingPrVersion}\` to \`${tag}\` after the newer release landed on main.`
+            : `Updated this sync PR to \`${tag}\` after the newer release landed on main.`;
+          execFn("gh", ["pr", "comment", existingAfterPush, "--repo", repo, "--body", updateNote], {
+            encoding: "utf8",
+            env: ghSyncEnv,
+            stdio: ["ignore", "pipe", "pipe"],
+          });
+        } else {
+          execFn(
+            "gh",
+            ["pr", "create", "--repo", repo, "--base", "main", "--head", syncBranch, "--title", prTitle, "--body", prBody],
             { encoding: "utf8", env: ghSyncEnv, stdio: ["ignore", "pipe", "pipe"] }
           );
         }
         try {
-          execFn("gh", ["pr", "merge", syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
+          execFn("gh", ["pr", "merge", existingAfterPush || syncBranch, "--repo", repo, "--auto", "--squash", "--delete-branch"], {
             encoding: "utf8",
             env: ghSyncEnv,
             stdio: ["ignore", "pipe", "pipe"],
@@ -221,7 +242,10 @@ export async function attemptManifestSync({
         return {
           status: "pr_opened",
           branch: syncBranch,
-          note: `Opened sync PR from \`${syncBranch}\` to update main manifests once CI passes.`,
+          prNumber: existingAfterPush || undefined,
+          note: existingAfterPush
+            ? `Updated open sync PR #${existingAfterPush} to ${tag} and queued auto-merge.`
+            : `Opened sync PR from \`${syncBranch}\` to update main manifests once CI passes.`,
         };
       } catch (err) {
         const stderrText = err?.stderr ? String(err.stderr).trim() : "";

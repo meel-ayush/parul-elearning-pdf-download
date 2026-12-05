@@ -93,10 +93,15 @@ jobs:
           DIFF_BASE="${CURRENT_PRE_SHA:-${BASE_STABLE}}"
 
           HAS_CHANGES="false"
-          if [ -n "$CURRENT_PRE_SHA" ] && [ "$HEAD_SHA" = "$CURRENT_PRE_SHA" ]; then
+          STABLE_PENDING=$(gh run list --workflow release.yml --branch main --event push --limit 3 --json status | node -e "const fs=require('node:fs'),r=JSON.parse(fs.readFileSync(0,'utf8')||'[]');console.log(r.some(x=>x.status==='queued'||x.status==='in_progress'||x.status==='waiting')?'true':'false');")
+          if [ "$STABLE_PENDING" = "true" ]; then
+            HAS_CHANGES="false"
+          elif [ -n "$CURRENT_PRE_SHA" ] && [ "$HEAD_SHA" = "$CURRENT_PRE_SHA" ]; then
             HAS_CHANGES="false"
           elif [ -n "$DIFF_BASE" ] && git rev-parse -q --verify "${DIFF_BASE}^{commit}" >/dev/null 2>&1; then
-            if ! git diff --quiet "$DIFF_BASE" HEAD -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/; then
+            if git merge-base --is-ancestor HEAD "$DIFF_BASE" 2>/dev/null; then
+              HAS_CHANGES="false"
+            elif ! git diff --quiet "$DIFF_BASE" HEAD -- VERSION extensions/ scripts/ tests/ package.json package-lock.json .gitattributes .github/actions/; then
               HAS_CHANGES="true"
             fi
           else

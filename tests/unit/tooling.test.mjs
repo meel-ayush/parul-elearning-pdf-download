@@ -603,7 +603,9 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
   assert.match(manifestSyncYml, /^permissions:\s*\{\s*\}/m);
   assert.match(manifestSyncYml, /workflow_dispatch:/);
   assert.match(manifestSyncYml, /sync-manifests\.mjs --mode=manual/);
-  assert.match(syncManifestsJs, /--auto",\s*"--squash",\s*"--delete-branch"/);
+  assert.match(syncManifestsJs, /"--auto",\s*"--squash",\s*"--delete-branch"/);
+  assert.match(releaseYml, /merge-base --is-ancestor/);
+  assert.match(releaseYml, /STABLE_PENDING/);
   for (const protectedFile of ["version", ".github/workflows/pr-guard.yml", ".github/codeowners"]) {
     assert.ok(prGuardYml.includes(`"${protectedFile}"`), `pr-guard.yml must protect ${protectedFile}`);
   }
@@ -918,12 +920,12 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       },
     });
     assert.equal(okRes.status, "pr_opened");
-    assert.equal(okRes.branch, "sync-version-1.1.0");
+    assert.equal(okRes.branch, "sync-manifest-versions");
     assert.equal(prCreateCalls, 2);
     assert.equal(mergeCalls, 1);
 
-    let pushCountOnOpenPr = 0;
-    const openPrRes = await attemptManifestSync({
+    let pushCountOnSameOpenPr = 0;
+    const sameOpenPrRes = await attemptManifestSync({
       rootDir: tmpRepo,
       version: "1.1.0",
       syncToken: "pat_123",
@@ -932,15 +934,57 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       baseSha,
       execFn: (cmd, args) => {
         if (cmd === "git" && args.includes("push")) {
-          pushCountOnOpenPr++;
+          pushCountOnSameOpenPr++;
           return "";
         }
         if (cmd === "gh" && args[1] === "list") return "12";
+        if (cmd === "gh" && args[0] === "api") {
+          return Buffer.from(JSON.stringify({ version: "1.1.0" })).toString("base64");
+        }
         return "";
       },
     });
-    assert.equal(openPrRes.status, "pr_opened");
-    assert.equal(pushCountOnOpenPr, 0);
+    assert.equal(sameOpenPrRes.status, "pr_opened");
+    assert.equal(pushCountOnSameOpenPr, 0);
+
+    let editedTitle = "";
+    let commentedUpdate = "";
+    let pushCountOnSupersede = 0;
+    const supersededPrRes = await attemptManifestSync({
+      rootDir: tmpRepo,
+      version: "1.1.0",
+      syncToken: "pat_123",
+      ghToken: "gh_123",
+      repo: "o/r",
+      baseSha,
+      execFn: (cmd, args, opts) => {
+        if (cmd === "git") {
+          if (args.includes("push")) {
+            pushCountOnSupersede++;
+            return "";
+          }
+          return execFileSync(cmd, args, opts);
+        }
+        if (cmd === "gh" && args[1] === "list") return "12";
+        if (cmd === "gh" && args[0] === "api") {
+          return Buffer.from(JSON.stringify({ version: "1.0.1" })).toString("base64");
+        }
+        if (cmd === "gh" && args[1] === "edit") {
+          editedTitle = args[args.indexOf("--title") + 1];
+          return "";
+        }
+        if (cmd === "gh" && args[1] === "comment") {
+          commentedUpdate = args[args.indexOf("--body") + 1];
+          return "";
+        }
+        return "";
+      },
+    });
+    assert.equal(supersededPrRes.status, "pr_opened");
+    assert.equal(supersededPrRes.prNumber, "12");
+    assert.equal(pushCountOnSupersede, 1);
+    assert.equal(editedTitle, "Sync manifest versions to v1.1.0");
+    assert.match(commentedUpdate, /v1\.0\.1.*v1\.1\.0/);
 
     const apiReleaseTime = getLastStableReleaseTimeSec({
       repo: "o/r",
@@ -950,10 +994,10 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.equal(apiReleaseTime, Math.floor(Date.parse("2026-12-05T10:00:00Z") / 1000));
     assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim(), baseSha);
-    const branchPkg = JSON.parse(execFileSync("git", ["show", "sync-version-1.1.0:package.json"], { cwd: tmpRepo, encoding: "utf8" }));
+    const branchPkg = JSON.parse(execFileSync("git", ["show", "sync-manifest-versions:package.json"], { cwd: tmpRepo, encoding: "utf8" }));
     assert.equal(branchPkg.version, "1.1.0");
     const branchChromeManifest = JSON.parse(
-      execFileSync("git", ["show", "sync-version-1.1.0:extensions/chrome/manifest.json"], { cwd: tmpRepo, encoding: "utf8" })
+      execFileSync("git", ["show", "sync-manifest-versions:extensions/chrome/manifest.json"], { cwd: tmpRepo, encoding: "utf8" })
     );
     assert.equal(branchChromeManifest.version, "1.1.0");
     assert.equal(isManifestSyncNeeded(tmpRepo), true);
