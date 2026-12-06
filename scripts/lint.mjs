@@ -630,6 +630,32 @@ function validateRepoScriptsSyntax() {
   validateWorkflowAndTooling(ROOT);
 }
 
+const BOOKMARKLET_ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">" };
+
+/**
+ * Reads a bookmarklet that is embedded as text inside an HTML element and returns the JavaScript
+ * the user actually gets when the page is rendered and copied (the decoded text, without the
+ * "javascript:" prefix).
+ *
+ * The source must be HTML-escaped. A raw "<" followed by a letter (e.g. `i<ifrs.length`) is parsed
+ * by browsers as the start of a tag, which silently truncates the displayed/copied code, even
+ * though the raw file text is still valid JavaScript.
+ */
+export function readBookmarkletSource(html, id, label = "html") {
+  const m = html.match(new RegExp(`id="${id}"[^>]*>(javascript:[\\s\\S]*?)<\\/div>`));
+  assert.ok(m, `Missing bookmarklet #${id} in ${label}`);
+  const raw = m[1];
+  assert.ok(
+    !/[<>]/.test(raw),
+    `${label}#${id}: bookmarklet contains a raw "<" or ">". Browsers parse these as HTML and truncate the copied code; escape them as &lt; and &gt;.`
+  );
+  assert.ok(
+    !/&(?!(?:amp|lt|gt);)/.test(raw),
+    `${label}#${id}: bookmarklet contains a bare "&". Escape it as &amp; so browsers do not decode it as a character reference.`
+  );
+  return raw.replace(/&(?:amp|lt|gt);/g, entity => BOOKMARKLET_ENTITIES[entity]).slice("javascript:".length);
+}
+
 export function validateDocsAndBookmarklets(rootDir = ROOT) {
   const docsDir = path.join(rootDir, "docs");
   const requiredPages = ["index.html", "desktop.html", "android.html", "ios.html", "privacy.html"];
@@ -702,9 +728,7 @@ export function validateDocsAndBookmarklets(rootDir = ROOT) {
 
   for (const { file, id } of bookmarkletSources) {
     const html = fs.readFileSync(path.join(rootDir, file), "utf8");
-    const m = html.match(new RegExp(`id="${id}"[^>]*>(javascript:[\\s\\S]*?)<\\/div>`));
-    assert.ok(m, `Missing bookmarklet #${id} in ${file}`);
-    const jsBody = m[1].slice("javascript:".length);
+    const jsBody = readBookmarkletSource(html, id, file);
     new vm.Script(jsBody, { filename: `${file}#${id}` });
   }
 }

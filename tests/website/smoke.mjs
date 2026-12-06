@@ -3,9 +3,18 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { chromium } from "playwright";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+// The text the browser renders (and the Copy button copies) must still be complete, valid JavaScript.
+// Raw "<" in the HTML source gets parsed as a tag and silently truncates it.
+function assertRenderedBookmarkletIsValid(code, label) {
+  assert.ok(code.startsWith("javascript:"), `${label} must start with javascript:`);
+  assert.doesNotThrow(() => new vm.Script(code.slice("javascript:".length)), `${label} rendered text is not valid JavaScript`);
+  assert.ok(code.includes("performance.getEntriesByType"), `${label} rendered text is truncated`);
+}
 const DOCS_DIR = path.join(ROOT, "docs");
 
 const MIME_TYPES = {
@@ -229,7 +238,7 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
 
   await page.goto(`${baseUrl}/android.html`, { waitUntil: "load" });
   const androidCode = await page.locator("#codePreview").innerText();
-  assert.ok(androidCode.startsWith("javascript:"));
+  assertRenderedBookmarkletIsValid(androidCode, "android.html#codePreview");
   const copyBtnOrig = await page.locator("#copyBtn").innerText();
   await page.locator("#copyBtn").click();
   await page.locator("#copyBtn").click();
@@ -269,7 +278,7 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   }
 
   const safariCode = await page.locator("#safariCode").innerText();
-  assert.ok(safariCode.startsWith("javascript:"));
+  assertRenderedBookmarkletIsValid(safariCode, "ios.html#safariCode");
   const safariCopyOrig = await page.locator("#copySafariBtn").innerText();
   await page.locator("#copySafariBtn").click();
   await page.locator("#copySafariBtn").click();
@@ -289,7 +298,7 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
     await assertResponsiveHealth(page, `ios.html#method2-chrome (${viewportLabel})`);
   }
   const chromeIosCode = await page.locator("#chromeCode").innerText();
-  assert.ok(chromeIosCode.startsWith("javascript:"));
+  assertRenderedBookmarkletIsValid(chromeIosCode, "ios.html#chromeCode");
   await page.locator("#copyChromeBtn").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), chromeIosCode);
 

@@ -5,6 +5,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
+import { readBookmarkletSource } from "../../scripts/lint.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -603,9 +604,7 @@ test("mobile bookmarklets validate hosts and resolve nested PDF URLs", () => {
     { file: "docs/ios.html", id: "chromeCode" },
   ]) {
     const html = fs.readFileSync(path.join(ROOT, file), "utf8");
-    const m = html.match(new RegExp(`id="${id}"[^>]*>(javascript:[\\s\\S]*?)<\\/div>`));
-    assert.ok(m, `Missing bookmarklet #${id}`);
-    const body = m[1].slice("javascript:".length);
+    const body = readBookmarkletSource(html, id, file);
     const fnMatch = body.match(/function isAllowed\(u\)\{.*?\}(?=function resolve)/);
     const resMatch = body.match(/function resolve\(r\)\{.*?\}(?=var url=)/);
     assert.ok(fnMatch && resMatch, `Could not isolate helpers in ${file}#${id}`);
@@ -682,11 +681,7 @@ function buildDomMock(tagMap = {}, urlHref = "https://elearning.paruluniversity.
 test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, and fetches", async () => {
   const androidHtml = fs.readFileSync(path.join(ROOT, "docs/android.html"), "utf8");
   const iosHtml = fs.readFileSync(path.join(ROOT, "docs/ios.html"), "utf8");
-  const extractBody = (html, id) => {
-    const m = html.match(new RegExp(`id="${id}"[^>]*>(javascript:[\\s\\S]*?)<\\/div>`));
-    assert.ok(m, `Missing bookmarklet #${id}`);
-    return m[1].slice("javascript:".length);
-  };
+  const extractBody = (html, id) => readBookmarkletSource(html, id);
 
   const androidBody = extractBody(androidHtml, "codePreview");
   const iosBodies = [extractBody(iosHtml, "safariCode"), extractBody(iosHtml, "chromeCode")];
