@@ -27,6 +27,7 @@ import {
   getLastStableReleaseTimeSec,
   isManifestSyncNeeded,
   postSyncFailureComment,
+  resolveSyncCommitAuthor,
 } from "../../scripts/sync-manifests.mjs";
 import {
   collectExtensionEntries,
@@ -1335,6 +1336,47 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: baseSha }), true);
     const futureHead = execFileSync("git", ["rev-parse", "HEAD"], { cwd: tmpRepo, encoding: "utf8" }).trim();
     assert.equal(hasMeaningfulReleaseChanges({ rootDir: tmpRepo, diffBase: futureHead, headRef: baseSha }), false);
+
+    assert.deepEqual(
+      resolveSyncCommitAuthor({ rootDir: tmpRepo, repo: "meel-ayush/parul-elearning-pdf-download" }),
+      { name: "CI", email: "ci@example.com" }
+    );
+    const botSkipAuthor = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "pat",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "github-actions[bot]|41898282+github-actions[bot]@users.noreply.github.com\nAyush Meel|ayushmeel.dev@gmail.com\n";
+        throw new Error("should not hit API when git history has human author");
+      },
+    });
+    assert.deepEqual(botSkipAuthor, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
+
+    const apiAuthor = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "pat",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "github-actions[bot]|41898282+github-actions[bot]@users.noreply.github.com\n";
+        if (cmd === "gh" && args[1] === "user") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: null });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(apiAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
+
+    const offlineFallbackAuthor = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "",
+      ghToken: "",
+      execFn: () => {
+        throw new Error("no git or gh");
+      },
+    });
+    assert.equal(offlineFallbackAuthor.name, "meel-ayush");
+    assert.doesNotMatch(`${offlineFallbackAuthor.name} ${offlineFallbackAuthor.email}`, /\[bot\]/i);
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }
