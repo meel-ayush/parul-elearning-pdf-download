@@ -1353,10 +1353,12 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     const botSkipAuthor = resolveSyncCommitAuthor({
       rootDir: tmpRepo,
       repo: "meel-ayush/parul-elearning-pdf-download",
-      syncToken: "pat",
+      syncToken: "",
+      ghToken: "",
       execFn: (cmd, args) => {
+        if (cmd === "git" && args.includes("VERSION")) return "";
         if (cmd === "git") return "github-actions[bot]|41898282+github-actions[bot]@users.noreply.github.com\nAyush Meel|ayushmeel.dev@gmail.com\n";
-        throw new Error("should not hit API when git history has human author");
+        throw new Error("should not hit API when offline fallback has human author");
       },
     });
     assert.deepEqual(botSkipAuthor, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });

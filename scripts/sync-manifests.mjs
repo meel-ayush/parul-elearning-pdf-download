@@ -403,7 +403,7 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
     return null;
   };
 
-  const versionAuthor = findGitAuthor(["log", "-n", "5", "--format=%an|%ae", "--first-parent", "--", "VERSION"]);
+  const versionAuthor = findGitAuthor(["log", "-n", "1", "--format=%an|%ae", "--first-parent", "--", "VERSION"]);
   if (versionAuthor) {
     return versionAuthor;
   }
@@ -436,7 +436,7 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
     }
   }
 
-  const repoAuthor = findGitAuthor(["log", "-n", "20", "--format=%an|%ae", "--first-parent"]);
+  const repoAuthor = findGitAuthor(["log", "-n", "5", "--format=%an|%ae", "--first-parent"]);
   if (repoAuthor) {
     return repoAuthor;
   }
