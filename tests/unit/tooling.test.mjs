@@ -1382,6 +1382,40 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.deepEqual(expiredPatRetryAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
 
+    const shallowContributorFallsBackToOwnerApi = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git" && args.includes("VERSION")) return "";
+        if (cmd === "git") return "External Contributor|contrib@example.com\n";
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: "ayushmeel.dev@gmail.com", type: "User" });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(shallowContributorFallsBackToOwnerApi, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
+
+    const botApiTokenSkipped = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "bot_pat",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "";
+        if (cmd === "gh" && args[1] === "user") {
+          return JSON.stringify({ id: 99, login: "custom-app[bot]", name: "Custom App", email: null, type: "Bot" });
+        }
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: "ayushmeel.dev@gmail.com", type: "User" });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(botApiTokenSkipped, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
+
     const offlineFallbackAuthor = resolveSyncCommitAuthor({
       rootDir: tmpRepo,
       repo: "meel-ayush/parul-elearning-pdf-download",
