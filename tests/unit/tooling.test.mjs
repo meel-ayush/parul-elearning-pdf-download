@@ -244,6 +244,7 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     true
   );
 
+  const seenPrApiCalls = [];
   const filteredLog = filterReleaseChangelog({
     changelog: [
       "## What's Changed",
@@ -251,12 +252,18 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       "* Fix downloads and portal tracking by @meel-ayush in https://github.com/o/r/pull/8",
       "* Bump version to 1.1.0 by @meel-ayush in https://github.com/o/r/pull/9",
       "* Update mobile bookmarklet by @meel-ayush in https://github.com/o/r/pull/10",
+      "* Sync manifest versions to v1.1.0 by @meel-ayush in https://github.com/o/r/pull/11",
+      "* Bump deps by @dependabot[bot] in https://github.com/o/r/pull/99",
+      "## New Contributors",
+      "* @shuvam-joshi made their first contribution in https://github.com/o/r/pull/50",
       "**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
     ].join("\n"),
     repo: "o/r",
     ghToken: "tok",
     execFn: (_cmd, args) => {
       const apiPath = args[args.length - 1];
+      const numMatch = apiPath.match(/\/pulls\/(\d+)\//);
+      if (numMatch) seenPrApiCalls.push(numMatch[1]);
       if (apiPath.includes("/pulls/1/")) return JSON.stringify([[{ filename: "docs/android.html", status: "added" }, { filename: "README.md", status: "added" }]]);
       if (apiPath.includes("/pulls/8/")) return JSON.stringify([[{ filename: "extensions/chrome/content.js", status: "modified" }, { filename: "docs/desktop.html", status: "modified" }]]);
       if (apiPath.includes("/pulls/9/")) return JSON.stringify([[{ filename: "VERSION", status: "modified" }]]);
@@ -264,9 +271,11 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       throw new Error("boom");
     },
   });
+  assert.deepEqual(seenPrApiCalls, ["1", "8", "9", "10"]);
   assert.match(filteredLog, /Fix downloads and portal tracking/);
   assert.match(filteredLog, /Update mobile bookmarklet/);
-  assert.doesNotMatch(filteredLog, /Add setup portal|Bump version to 1\.1\.0/);
+  assert.match(filteredLog, /\*\*Full Changelog\*\*/);
+  assert.doesNotMatch(filteredLog, /Add setup portal|Bump version to 1\.1\.0|Sync manifest versions|dependabot|pull\/50/);
 
   const baselineNotes = buildReleaseNotes({
     mode: "stable",
