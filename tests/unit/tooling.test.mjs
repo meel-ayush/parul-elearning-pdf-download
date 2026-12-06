@@ -726,15 +726,16 @@ test("CI and Release workflows keep valid change outputs, status gates, and owne
 test("lint validates browser compatibility matrix, unsafe code patterns, and metadata parity", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "parul-lint-"));
   try {
-    fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
     for (const t of ALL_TARGETS) {
       fs.cpSync(path.join(ROOT, "extensions", t), path.join(tmp, "extensions", t), { recursive: true });
       validateExtensionTarget(t, tmp);
     }
-    validateReleaseMetadataParity(tmp);
-
     const readM = t => JSON.parse(fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8"));
     const writeM = (t, data) => fs.writeFileSync(path.join(tmp, "extensions", t, "manifest.json"), JSON.stringify(data, null, 2));
+    const curVer = readM("chrome").version;
+    const nextVer = bumpSemVer(curVer, "minor");
+    fs.writeFileSync(path.join(tmp, "VERSION"), `${curVer}\n`);
+    validateReleaseMetadataParity(tmp);
 
     const originals = Object.fromEntries(ALL_TARGETS.map(t => [t, fs.readFileSync(path.join(tmp, "extensions", t, "manifest.json"), "utf8")]));
     const restoreManifests = () => {
@@ -821,7 +822,7 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     }
 
     const driftChrome = readM("chrome");
-    driftChrome.version = "1.0.1";
+    driftChrome.version = bumpSemVer(curVer, "patch");
     writeM("chrome", driftChrome);
     assert.throws(() => validateReleaseMetadataParity(tmp), /manifest\.version drifted/);
 
@@ -841,8 +842,8 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     assert.throws(() => validateReleaseMetadataParity(tmp), /icon 48px drifted/);
     fs.writeFileSync(safariIcon48, origIconBytes);
 
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
-    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: curVer }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: curVer, packages: { "": { version: curVer } } }));
     fs.mkdirSync(path.join(tmp, ".github/workflows"), { recursive: true });
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),
@@ -902,18 +903,18 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     assert.throws(() => validateWorkflowAndTooling(tmp), /Unsafe expression interpolation/);
 
     fs.writeFileSync(path.join(tmp, ".github/workflows/ci.yml"), "permissions: {}\nsteps:\n  - uses: actions/checkout@v7\n");
-    fs.writeFileSync(path.join(tmp, "VERSION"), "1.1.0\n");
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
-    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    fs.writeFileSync(path.join(tmp, "VERSION"), `${nextVer}\n`);
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: curVer }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: curVer, packages: { "": { version: curVer } } }));
     validateReleaseMetadataParity(tmp);
     validateWorkflowAndTooling(tmp);
 
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.1.0" }));
-    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.1.0", packages: { "": { version: "1.1.0" } } }));
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: nextVer }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: nextVer, packages: { "": { version: nextVer } } }));
     assert.throws(() => validateReleaseMetadataParity(tmp), /must match extension manifest version/);
 
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
-    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "1.0.0", packages: { "": { version: "1.0.0" } } }));
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: curVer }));
+    fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: curVer, packages: { "": { version: curVer } } }));
     fs.writeFileSync(
       path.join(tmp, ".github/workflows/ci.yml"),
       "permissions: {}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    timeout-minutes: 3\n    steps:\n      - run: |\n          echo \"$MSG\"\n        env:\n          MSG: ${{ github.event.pull_request.title }}\n"
@@ -924,8 +925,8 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
     assert.throws(() => validateReleaseMetadataParity(tmp), /must not lag behind/);
     assert.throws(() => validateWorkflowAndTooling(tmp), /must not be lower than/);
 
-    fs.writeFileSync(path.join(tmp, "VERSION"), "1.0.0\n");
-    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: "1.0.0" }));
+    fs.writeFileSync(path.join(tmp, "VERSION"), `${curVer}\n`);
+    fs.writeFileSync(path.join(tmp, "package.json"), JSON.stringify({ name: "p", version: curVer }));
     fs.writeFileSync(path.join(tmp, "package-lock.json"), JSON.stringify({ name: "p", version: "9.9.9", packages: { "": { version: "9.9.9" } } }));
     assert.throws(() => validateWorkflowAndTooling(tmp), /package-lock\.json version/);
 
