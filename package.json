@@ -1,6 +1,6 @@
 {
   "name": "parul-elearning-pdf-download",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "CI test suite and deterministic extension packager for Parul eLearning PDF Download",
