@@ -218,8 +218,9 @@ export async function attemptManifestSync({
             if (prStateRaw) {
               const prState = JSON.parse(prStateRaw);
               const badStates = new Set(["DIRTY", "BEHIND"]);
+              const failedConclusions = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
               const hasFailingCheck = Array.isArray(prState.statusCheckRollup) &&
-                prState.statusCheckRollup.some(c => c.conclusion === "FAILURE" || c.conclusion === "TIMED_OUT" || c.conclusion === "CANCELLED");
+                prState.statusCheckRollup.some(c => failedConclusions.has(c.conclusion) || c.state === "FAILURE" || c.state === "ERROR");
               if (prState.mergeable === "CONFLICTING" || badStates.has(prState.mergeStateStatus) || hasFailingCheck) {
                 prHealthy = false;
               }
@@ -412,7 +413,6 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
   const apiLookups = [];
   if (syncToken) apiLookups.push(["user", syncToken]);
   if (owner && (ghToken || syncToken)) apiLookups.push([`users/${owner}`, ghToken || syncToken]);
-  if (owner && syncToken && ghToken && syncToken !== ghToken) apiLookups.push([`users/${owner}`, syncToken]);
   for (const [endpoint, token] of apiLookups) {
     try {
       const raw = execFn("gh", ["api", endpoint], {
