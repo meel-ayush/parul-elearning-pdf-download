@@ -756,6 +756,107 @@ test("full mobile bookmarklet IIFEs execute cleanly across DOM sources, alerts, 
   }
 });
 
+test("mobile bookmarklets accept uppercase extensions and never save HTML or empty responses as a PDF", async () => {
+  const androidBody = readBookmarkletSource(fs.readFileSync(path.join(ROOT, "docs/android.html"), "utf8"), "codePreview", "docs/android.html");
+  const iosHtml = fs.readFileSync(path.join(ROOT, "docs/ios.html"), "utf8");
+  const iosBodies = ["safariCode", "chromeCode"].map(id => readBookmarkletSource(iosHtml, id, "docs/ios.html"));
+
+  const spaces = "https://edorer-parul-elearning.sgp1.digitaloceanspaces.com";
+  const upperPdf = `${spaces}/lectures/8f7b3a12-9c4e-4f81-b5d2-0123456789ab-Unit_1.PDF?Signature=1`;
+
+  class MockUrl extends URL {
+    static createObjectURL() {
+      return "blob:mock/pdf";
+    }
+    static revokeObjectURL() {}
+  }
+
+  const runAndroid = async ({ iframeSrc, response, href }) => {
+    const dom = buildDomMock({}, href);
+    const iframeEl = dom.makeEl("iframe", { src: iframeSrc });
+    const withFrame = buildDomMock({ iframe: [iframeEl] }, href);
+    const alerts = [];
+    const fetchCalls = [];
+    const ctx = vm.createContext({
+      URL: MockUrl,
+      URLSearchParams,
+      setTimeout: fn => fn(),
+      performance: { getEntriesByType: () => [] },
+      alert: msg => alerts.push(msg),
+      document: withFrame.documentMock,
+      location: withFrame.location,
+      fetch: async u => {
+        fetchCalls.push(u);
+        return response;
+      },
+    });
+    vm.runInContext(androidBody, ctx);
+    await new Promise(r => setTimeout(r, 20));
+    return { alerts, fetchCalls, created: withFrame.created };
+  };
+  const pdfResponse = { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 10 }) };
+
+  // Uppercase ".PDF" is detected and keeps its real file name (the desktop extension already does this).
+  const upper = await runAndroid({ iframeSrc: upperPdf, response: pdfResponse });
+  assert.deepEqual(upper.alerts, []);
+  assert.deepEqual(upper.fetchCalls, [upperPdf]);
+  const saved = upper.created.find(el => el.download);
+  assert.equal(saved.download, "Unit_1.PDF");
+  assert.equal(saved.clicked, true);
+
+  // A server that answers 200 with an HTML page must not be saved as a .pdf; fall back to opening the tab.
+  const html = await runAndroid({
+    iframeSrc: upperPdf,
+    response: { ok: true, headers: { get: () => "text/html; charset=utf-8" }, blob: async () => ({ size: 5000 }) },
+  });
+  assert.equal(html.created.some(el => el.download), false, "HTML response must not be saved as a PDF");
+  const htmlFallback = html.created.find(el => el.target === "_blank");
+  assert.equal(htmlFallback.href, upperPdf);
+  assert.equal(htmlFallback.clicked, true);
+
+  // An empty body must not be saved either.
+  const empty = await runAndroid({ iframeSrc: upperPdf, response: { ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 0 }) } });
+  assert.equal(empty.created.some(el => el.download), false, "empty response must not be saved as a PDF");
+  assert.equal(empty.created.find(el => el.target === "_blank").href, upperPdf);
+
+  // iOS bookmarklets (open in tab) also recognise the uppercase extension from the DOM and from resource timing.
+  for (const iosBody of iosBodies) {
+    const objEl = buildDomMock().makeEl("object", { data: upperPdf });
+    const dom = buildDomMock({ object: [objEl] });
+    vm.runInContext(
+      iosBody,
+      vm.createContext({
+        URL,
+        URLSearchParams,
+        setTimeout: fn => fn(),
+        performance: { getEntriesByType: () => [] },
+        alert: () => assert.fail("uppercase .PDF should be detected"),
+        document: dom.documentMock,
+        location: dom.location,
+        window: {},
+      })
+    );
+    assert.equal(dom.created[0].href, upperPdf);
+    assert.equal(dom.created[0].clicked, true);
+
+    const perfDom = buildDomMock();
+    vm.runInContext(
+      iosBody,
+      vm.createContext({
+        URL,
+        URLSearchParams,
+        setTimeout: fn => fn(),
+        performance: { getEntriesByType: () => [{ name: `${spaces}/lectures/Notes.PDF` }] },
+        alert: () => assert.fail("uppercase .PDF should be detected via resource timing"),
+        document: perfDom.documentMock,
+        location: perfDom.location,
+        window: {},
+      })
+    );
+    assert.equal(perfDom.created[0].href, `${spaces}/lectures/Notes.PDF`);
+  }
+});
+
 test("content script handles Downloads, Safari Blob mode, SPA context updates, and non-Node scroll guards", async () => {
   for (const target of ALL_TARGETS) {
     const contentPath = path.join(ROOT, "extensions", target, "content.js");
