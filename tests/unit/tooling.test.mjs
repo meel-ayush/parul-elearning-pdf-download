@@ -7,7 +7,13 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { TARGETS as ALL_TARGETS } from "../../scripts/config.mjs";
 import { classifyChangedFiles } from "../../scripts/changes.mjs";
-import { validateDocsAndBookmarklets, validateExtensionTarget, validateReleaseMetadataParity, validateWorkflowAndTooling } from "../../scripts/lint.mjs";
+import {
+  readBookmarkletSource,
+  validateDocsAndBookmarklets,
+  validateExtensionTarget,
+  validateReleaseMetadataParity,
+  validateWorkflowAndTooling,
+} from "../../scripts/lint.mjs";
 import {
   buildReleaseNotes,
   bumpSemVer,
@@ -967,6 +973,21 @@ test("lint validates browser compatibility matrix, unsafe code patterns, and met
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("bookmarklet reader decodes escaped HTML and rejects markup that browsers would truncate", () => {
+  const wrap = body => `<div id="demo" class="code-preview">javascript:${body}</div>`;
+  const escape = js => js.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+  const js = 'for(var i=0;i<n&&n>0;i++){var s="&lt;";}';
+  assert.equal(readBookmarkletSource(wrap(escape(js)), "demo"), js, "escaped source must round-trip without double decoding");
+
+  // A raw "<" before a letter starts an HTML tag, so the copied code is silently truncated even
+  // though the raw file text is still valid JavaScript.
+  assert.throws(() => readBookmarkletSource(wrap("for(var i=0;i<ifrs.length;i++){}"), "demo"), /raw "<" or ">"/);
+  assert.throws(() => readBookmarkletSource(wrap("if(a.length>0){}"), "demo"), /raw "<" or ">"/);
+  assert.throws(() => readBookmarkletSource(wrap("if(a&&b){}"), "demo"), /bare "&"/);
+  assert.throws(() => readBookmarkletSource("<div></div>", "demo", "page.html"), /Missing bookmarklet #demo in page\.html/);
 });
 
 test("packager and lint CLIs reject tampering and unknown flags", () => {
