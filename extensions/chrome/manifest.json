@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "An independent, privacy-first PDF download utility for Parul University eLearning.",
   "homepage_url": "https://github.com/meel-ayush/parul-elearning-pdf-download",
+  "incognito": "split",
   "minimum_chrome_version": "121",
   "permissions": [
     "downloads"

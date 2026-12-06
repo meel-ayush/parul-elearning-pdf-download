@@ -301,6 +301,8 @@
       border: 1px solid rgba(255, 255, 255, 0.06);
       border-radius: 18px;
       padding: clamp(18px, 3vw, 24px);
+      min-width: 0;
+      overflow-wrap: break-word;
     }
     .step-header {
       display: flex;
@@ -340,6 +342,9 @@
       border-radius: 5px;
       font-family: 'JetBrains Mono', monospace;
       font-size: 0.82rem;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      max-width: 100%;
     }
     .tip-card {
       background: rgba(56, 189, 248, 0.06);
@@ -744,7 +749,7 @@
             Production extension package for all Chromium-based desktop browsers on Windows, Mac, and Linux.
           </p>
         </div>
-        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/download/v1.0.0/parul-elearning-pdf-download-chrome.zip" download class="zip-btn">
+        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/latest/download/parul-elearning-pdf-download-chrome.zip" download class="zip-btn">
           ⬇️ Download Extension (.zip)
         </a>
       </div>
@@ -760,7 +765,7 @@
             Production Gecko extension built for Mozilla Firefox on Windows, Mac, and Linux.
           </p>
         </div>
-        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/download/v1.0.0/parul-elearning-pdf-download-firefox.zip" download class="zip-btn firefox">
+        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/latest/download/parul-elearning-pdf-download-firefox.zip" download class="zip-btn firefox">
           ⬇️ Download Firefox (.zip)
         </a>
       </div>
@@ -776,7 +781,7 @@
             Production WebKit extension package configured for Apple Safari on macOS Sonoma, Ventura, and Sequoia.
           </p>
         </div>
-        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/download/v1.0.0/parul-elearning-pdf-download-safari.zip" download class="zip-btn safari">
+        <a href="https://github.com/meel-ayush/parul-elearning-pdf-download/releases/latest/download/parul-elearning-pdf-download-safari.zip" download class="zip-btn safari">
           ⬇️ Download Safari (.zip)
         </a>
       </div>
@@ -789,13 +794,13 @@
       </div>
 
       <div class="browser-toggle-bar">
-        <button id="btnChromium" class="toggle-btn active" onclick="switchGuide('chromium')">
+        <button id="btnChromium" type="button" class="toggle-btn active" aria-pressed="true" onclick="switchGuide('chromium')">
           🌐 Chrome, Brave & Edge
         </button>
-        <button id="btnFirefox" class="toggle-btn" onclick="switchGuide('firefox')">
+        <button id="btnFirefox" type="button" class="toggle-btn" aria-pressed="false" onclick="switchGuide('firefox')">
           🦊 Mozilla Firefox
         </button>
-        <button id="btnSafari" class="toggle-btn" onclick="switchGuide('safari')">
+        <button id="btnSafari" type="button" class="toggle-btn" aria-pressed="false" onclick="switchGuide('safari')">
           🧭 Apple Safari (macOS)
         </button>
       </div>
@@ -846,6 +851,12 @@
                 <strong>Pin the Extension:</strong> Click the puzzle icon (🧩) next to your browser's address bar and click the pin icon next to <em>Parul eLearning PDF Download</em> so it stays visible!
               </div>
             </div>
+            <div class="tip-card">
+              <span>🕶️</span>
+              <div>
+                <strong>Using Incognito Mode?</strong> On <span class="highlight-pill">chrome://extensions</span> (or <span class="highlight-pill">edge://extensions</span>), click <strong>Details</strong> on <em>Parul eLearning PDF Download</em> and toggle ON <strong>Allow in Incognito</strong> so downloads use your Incognito session cleanly.
+              </div>
+            </div>
           </div>
 
           <div class="step-card">
@@ -854,7 +865,7 @@
               <div class="step-title">Open Any Lecture & Download!</div>
             </div>
             <div class="step-desc">
-              Navigate to your course portal on <span class="highlight-pill">elearning.paruluniversity.ac.in</span>. Whenever a lecture document or presentation is open, the floating blue <strong>Download PDF</strong> button appears automatically in the bottom-right corner!
+              Navigate to your course portal on <span class="highlight-pill">elearning.paruluniversity.ac.in</span>. Whenever a lecture document or presentation is open, the floating blue <strong>Download</strong> button appears automatically in the bottom-right corner!
             </div>
           </div>
         </div>
@@ -900,6 +911,12 @@
             <div class="step-desc">
               Open your course page on Parul University eLearning. The floating HUD triggers automatically whenever a course document is detected!
             </div>
+            <div class="tip-card">
+              <span>🕶️</span>
+              <div>
+                <strong>Using Private Windows?</strong> Open <span class="highlight-pill">about:addons</span>, select <em>Parul eLearning PDF Download</em>, and set <strong>Run in Private Windows</strong> to <strong>Allow</strong>.
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -944,6 +961,12 @@
             <div class="step-desc">
               In Safari Settings &gt; <strong>Extensions</strong>, check the box next to <em>Parul eLearning PDF Download</em>. Open any course lecture on <span class="highlight-pill">elearning.paruluniversity.ac.in</span> and the download button triggers automatically!
             </div>
+            <div class="tip-card">
+              <span>🕶️</span>
+              <div>
+                <strong>Using Private Browsing?</strong> Under Safari Settings &gt; <strong>Extensions</strong>, enable <strong>Allow in Private Browsing</strong> for <em>Parul eLearning PDF Download</em>.
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -976,7 +999,7 @@
           </div>
           <div class="upi-action-row">
             <code class="upi-code">ayushmeel@ptyes</code>
-            <button class="upi-copy-button" onclick="copyUpiId(this)">
+            <button type="button" class="upi-copy-button" onclick="copyUpiId(this)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>Copy UPI ID</span>
             </button>
@@ -1041,6 +1064,9 @@
         btnChromium.classList.add("active");
         btnFirefox.classList.remove("active");
         btnSafari.classList.remove("active");
+        btnChromium.setAttribute("aria-pressed", "true");
+        btnFirefox.setAttribute("aria-pressed", "false");
+        btnSafari.setAttribute("aria-pressed", "false");
         panelChromium.classList.add("active");
         panelFirefox.classList.remove("active");
         panelSafari.classList.remove("active");
@@ -1048,6 +1074,9 @@
         btnFirefox.classList.add("active");
         btnChromium.classList.remove("active");
         btnSafari.classList.remove("active");
+        btnFirefox.setAttribute("aria-pressed", "true");
+        btnChromium.setAttribute("aria-pressed", "false");
+        btnSafari.setAttribute("aria-pressed", "false");
         panelFirefox.classList.add("active");
         panelChromium.classList.remove("active");
         panelSafari.classList.remove("active");
@@ -1055,6 +1084,9 @@
         btnSafari.classList.add("active");
         btnChromium.classList.remove("active");
         btnFirefox.classList.remove("active");
+        btnSafari.setAttribute("aria-pressed", "true");
+        btnChromium.setAttribute("aria-pressed", "false");
+        btnFirefox.setAttribute("aria-pressed", "false");
         panelSafari.classList.add("active");
         panelChromium.classList.remove("active");
         panelFirefox.classList.remove("active");
@@ -1065,12 +1097,15 @@
   <script>
     function copyUpiId(btn) {
       var id = "ayushmeel@ptyes";
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function() {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = '<span>Copied! ✨</span>';
+        btn._copyTimer = setTimeout(function() { btn.innerHTML = orig; }, 2000);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(id).then(function() {
-          var orig = btn.innerHTML;
-          btn.innerHTML = '<span>Copied! ✨</span>';
-          setTimeout(function() { btn.innerHTML = orig; }, 2000);
-        }).catch(function() {
+        navigator.clipboard.writeText(id).then(showCopied).catch(function() {
           prompt("Copy UPI ID:", id);
         });
       } else {

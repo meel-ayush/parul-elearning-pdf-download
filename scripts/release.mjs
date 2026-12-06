@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PORTAL_URL } from "./config.mjs";
+import { PORTAL_URL, REPO_HOMEPAGE } from "./config.mjs";
 import { assertValidSemVer } from "./version.mjs";
 
 const SELF_PATH = path.resolve(fileURLToPath(import.meta.url));
@@ -159,43 +159,98 @@ export function buildReleaseNotes({
   const shortSha = sha ? sha.slice(0, 7) : "";
   const lines = [];
   if (mode === "nightly") {
-    lines.push(`# Parul eLearning PDF Download ${tag}`);
-    lines.push("");
     lines.push(
-      `Preview build \`v${version}\`${buildDate ? ` (${buildDate})` : ""}${shortSha ? ` from commit \`${shortSha}\`` : ""}.`
+      `Preview build \`v${version}\`${shortSha ? ` from \`${shortSha}\`` : ""} — **[Setup Portal →](${PORTAL_URL})**`
     );
   } else {
-    lines.push(`# Parul eLearning PDF Download ${tag}`);
-    lines.push("");
     lines.push(
-      `Release \`${tag}\` for Chrome, Edge, Brave, Opera, Firefox, Safari, Android, and iOS.`
+      `**[Setup Portal →](${PORTAL_URL})** — Step-by-step guides for Desktop, Android, and iOS.`
     );
   }
   lines.push("");
-  lines.push(`**Live Setup Portal:** ${PORTAL_URL}`);
+  lines.push("## Downloads");
+  lines.push("| Platform | Download / Guide |");
+  lines.push("| --- | --- |");
+  lines.push(`| Chrome, Edge, Brave, Opera | [\`parul-elearning-pdf-download-chrome.zip\`](${REPO_HOMEPAGE}/releases/download/${tag}/parul-elearning-pdf-download-chrome.zip) |`);
+  lines.push(`| Firefox | [\`parul-elearning-pdf-download-firefox.zip\`](${REPO_HOMEPAGE}/releases/download/${tag}/parul-elearning-pdf-download-firefox.zip) |`);
+  lines.push(`| Safari (macOS) | [\`parul-elearning-pdf-download-safari.zip\`](${REPO_HOMEPAGE}/releases/download/${tag}/parul-elearning-pdf-download-safari.zip) |`);
+  lines.push(`| Android & iOS | [Setup Portal](${PORTAL_URL}) |`);
   lines.push("");
-  lines.push("### Downloads");
-  lines.push("- `parul-elearning-pdf-download-chrome.zip` — Chrome, Edge, Brave, Opera");
-  lines.push("- `parul-elearning-pdf-download-firefox.zip` — Firefox");
-  lines.push("- `parul-elearning-pdf-download-safari.zip` — Safari (macOS)");
-  lines.push("");
-  lines.push(`### What Changed${baseRef ? ` since ${baseRef}` : ""}`);
-  const cleanChanges = String(changelog || "")
-    .trim()
-    .replace(/^##\s+What's Changed\s*\r?\n+/i, "")
-    .split(/\r?\n/)
-    .filter(line => !/^[*-]\s+Sync manifest versions\b/i.test(line.trim()))
-    .join("\n")
-    .trim();
-  if (cleanChanges) {
-    lines.push(cleanChanges);
+
+  const rawLines = String(changelog || "").trim().split(/\r?\n/);
+  const bulletLines = [];
+  const contributorHandles = [];
+  const seenHandles = new Set();
+  let fullChangelogLine = "";
+  let inNewContributors = false;
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (/^##\s+What's Changed\b/i.test(trimmed)) {
+      inNewContributors = false;
+      continue;
+    }
+    if (/^##\s+New Contributors\b/i.test(trimmed)) {
+      inNewContributors = true;
+      continue;
+    }
+    if (/^\*\*Full Changelog\*\*\s*:/i.test(trimmed)) {
+      inNewContributors = false;
+      fullChangelogLine = trimmed.replace(/^\*\*Full Changelog\*\*\s*:\s*/i, "**Full Changelog:** ");
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      inNewContributors = false;
+      continue;
+    }
+    if (inNewContributors) {
+      continue;
+    }
+    if (/^<!--[\s\S]*-->$/.test(trimmed)) {
+      continue;
+    }
+    if (/^[*-]\s+Sync manifest versions\b/i.test(trimmed)) {
+      continue;
+    }
+    bulletLines.push(trimmed);
+    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9-]+(?:\[bot\])?)(?=\s+in\s+https?:\/\/|\s*$)/i);
+    if (authorMatch && authorMatch[1] && !authorMatch[1].toLowerCase().endsWith("[bot]")) {
+      const handle = `@${authorMatch[1]}`;
+      if (!seenHandles.has(handle.toLowerCase())) {
+        seenHandles.add(handle.toLowerCase());
+        contributorHandles.push(handle);
+      }
+    }
+  }
+
+  lines.push(`## Changes${baseRef ? ` since ${baseRef}` : ""}`);
+  if (bulletLines.length > 0) {
+    lines.push(...bulletLines);
   } else {
     lines.push(mode === "nightly" ? `Preview build from ${shortSha || "main"}.` : `Release ${tag}.`);
   }
+
+  if (!fullChangelogLine && baseRef) {
+    fullChangelogLine = `**Full Changelog:** ${REPO_HOMEPAGE}/compare/${baseRef}...${tag}`;
+  }
+  if (fullChangelogLine) {
+    lines.push("");
+    lines.push(fullChangelogLine);
+  }
+
+  if (contributorHandles.length > 0) {
+    lines.push("");
+    lines.push("## Contributors");
+    for (const handle of contributorHandles) {
+      lines.push(`- ${handle}`);
+    }
+  }
+
   const cleanSums = String(checksums || "").trim();
   if (cleanSums) {
     lines.push("");
-    lines.push("### SHA-256 Checksums");
+    lines.push("## SHA-256 Checksums");
     lines.push("```text");
     lines.push(cleanSums);
     lines.push("```");

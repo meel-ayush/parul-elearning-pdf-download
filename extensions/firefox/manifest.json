@@ -5,6 +5,7 @@
   "description": "An independent, privacy-first PDF download utility for Parul University eLearning.",
   "author": "Ayush Meel",
   "homepage_url": "https://github.com/meel-ayush/parul-elearning-pdf-download",
+  "incognito": "spanning",
   "permissions": [
     "downloads"
   ],

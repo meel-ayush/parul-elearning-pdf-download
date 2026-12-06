@@ -670,6 +670,16 @@ export function validateDocsAndBookmarklets(rootDir = ROOT) {
       assert.ok(fs.existsSync(resolved), `Broken local asset reference in docs/${page}: ${ref}`);
     }
 
+    const blankLinks = html.matchAll(/<a\b[^>]*\btarget=(["'])_blank\1[^>]*>/gi);
+    for (const m of blankLinks) {
+      const relMatch = m[0].match(/\brel=(["'])([^"']+)\1/i);
+      const relTokens = new Set((relMatch ? relMatch[2] : "").toLowerCase().split(/\s+/).filter(Boolean));
+      assert.ok(
+        relTokens.has("noopener") && relTokens.has("noreferrer"),
+        `External target="_blank" link missing rel="noopener noreferrer" in docs/${page}: ${m[0].slice(0, 100)}`
+      );
+    }
+
     const scriptRegex = /<script\b(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
     let scriptMatch;
     while ((scriptMatch = scriptRegex.exec(html)) !== null) {

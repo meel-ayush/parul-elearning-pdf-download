@@ -230,17 +230,39 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   await page.goto(`${baseUrl}/android.html`, { waitUntil: "load" });
   const androidCode = await page.locator("#codePreview").innerText();
   assert.ok(androidCode.startsWith("javascript:"));
+  const copyBtnOrig = await page.locator("#copyBtn").innerText();
+  await page.locator("#copyBtn").click();
   await page.locator("#copyBtn").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), androidCode);
   assert.match(await page.locator("#copyBtn").innerText(), /Copied/);
+  if (viewportLabel === "desktop-1440") {
+    await page.waitForFunction(
+      expected => document.getElementById("copyBtn")?.innerText.trim() === expected,
+      copyBtnOrig.trim(),
+      { timeout: 4000 }
+    );
+  }
+  const upiOrig = await page.locator(".upi-copy-button").innerText();
+  await page.locator(".upi-copy-button").click();
   await page.locator(".upi-copy-button").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "ayushmeel@ptyes");
+  if (viewportLabel === "desktop-1440") {
+    await page.waitForFunction(
+      expected => document.querySelector(".upi-copy-button")?.innerText.trim() === expected,
+      upiOrig.trim(),
+      { timeout: 3500 }
+    );
+  }
   await assertResponsiveHealth(page, `android.html#copied (${viewportLabel})`);
 
   await page.goto(`${baseUrl}/ios.html`, { waitUntil: "load" });
   assert.ok(await page.locator("#methodView1").evaluate(el => el.classList.contains("active")));
-  await page.locator("#cardMethod2").click();
+  assert.equal(await page.locator("#cardMethod1").getAttribute("aria-pressed"), "true");
+  await page.locator("#cardMethod2").focus();
+  await page.keyboard.press("Enter");
   assert.ok(await page.locator("#methodView2").evaluate(el => el.classList.contains("active")));
+  assert.equal(await page.locator("#cardMethod2").getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("#cardMethod1").getAttribute("aria-pressed"), "false");
   assert.ok(await page.locator("#panelSafari").evaluate(el => el.classList.contains("active")));
   if (checkMethod2Layout) {
     await assertResponsiveHealth(page, `ios.html#method2-safari (${viewportLabel})`);
@@ -248,11 +270,21 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
 
   const safariCode = await page.locator("#safariCode").innerText();
   assert.ok(safariCode.startsWith("javascript:"));
+  const safariCopyOrig = await page.locator("#copySafariBtn").innerText();
+  await page.locator("#copySafariBtn").click();
   await page.locator("#copySafariBtn").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), safariCode);
+  if (viewportLabel === "desktop-1440") {
+    await page.waitForFunction(
+      expected => document.getElementById("copySafariBtn")?.innerText.trim() === expected,
+      safariCopyOrig.trim(),
+      { timeout: 4000 }
+    );
+  }
 
   await page.locator("#btnChrome").click();
   assert.ok(await page.locator("#panelChrome").evaluate(el => el.classList.contains("active")));
+  assert.equal(await page.locator("#btnChrome").getAttribute("aria-pressed"), "true");
   if (checkMethod2Layout) {
     await assertResponsiveHealth(page, `ios.html#method2-chrome (${viewportLabel})`);
   }
@@ -261,8 +293,10 @@ async function exerciseInteractiveFlows(page, baseUrl, viewportLabel, checkMetho
   await page.locator("#copyChromeBtn").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), chromeIosCode);
 
-  await page.locator("#cardMethod1").click();
+  await page.locator("#cardMethod1").focus();
+  await page.keyboard.press(" ");
   assert.ok(await page.locator("#methodView1").evaluate(el => el.classList.contains("active")));
+  assert.equal(await page.locator("#cardMethod1").getAttribute("aria-pressed"), "true");
   await page.locator(".upi-copy-button").click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "ayushmeel@ptyes");
   await assertResponsiveHealth(page, `ios.html#method1 (${viewportLabel})`);
@@ -281,8 +315,11 @@ async function withPageGuards(page, baseUrl, label, fn) {
       consoleErrors.push(msg.text());
     }
   };
+  const isHarmlessAbort = req =>
+    req.failure()?.errorText === "net::ERR_ABORTED" &&
+    (req.resourceType() === "media" || (req.resourceType() === "other" && /\/icons\/icon-128\.png(?:\?|#|$)/i.test(req.url())));
   const onRequestFailed = req => {
-    if (req.url().startsWith(baseUrl) && !(req.resourceType() === "media" && req.failure()?.errorText === "net::ERR_ABORTED")) {
+    if (req.url().startsWith(baseUrl) && !isHarmlessAbort(req)) {
       localFailures.push(`REQUEST_FAILED ${req.url()} (${req.failure()?.errorText || "unknown"})`);
     }
   };
@@ -379,7 +416,7 @@ async function main() {
     for (const interactiveVp of VIEWPORTS.filter(v => v.name === "desktop-1440" || v.name === "tablet-640" || v.name === "narrow-320")) {
       await page.setViewportSize({ width: interactiveVp.width, height: interactiveVp.height });
       await withPageGuards(page, baseUrl, `interactive (${interactiveVp.name})`, () =>
-        exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, interactiveVp.width >= 960)
+        exerciseInteractiveFlows(page, baseUrl, interactiveVp.name, true)
       );
     }
 

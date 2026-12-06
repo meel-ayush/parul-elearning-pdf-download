@@ -785,7 +785,7 @@
         <div class="script-box-card">
           <div class="script-box-header">
             <div class="script-box-title">Android Bookmarklet Script</div>
-            <button id="copyBtn" class="copy-btn" onclick="copyScript()">📋 Copy Script</button>
+            <button id="copyBtn" type="button" class="copy-btn" onclick="copyScript()">📋 Copy Script</button>
           </div>
           <div id="codePreview" class="code-preview">javascript:(function(){function isAllowed(u){try{var p=new URL(u);if(p.protocol!=="https:"||p.username||p.password)return false;var h=p.hostname.toLowerCase();return(h==="edorer-parul-elearning.sgp1.digitaloceanspaces.com"||(h.startsWith("edorer-")&&h.endsWith(".digitaloceanspaces.com"))||h.endsWith(".digitaloceanspaces.com")||h==="elearning.paruluniversity.ac.in"||h.endsWith(".paruluniversity.ac.in")||h==="edorer.com"||h.endsWith(".edorer.com"))}catch(e){return false}}function resolve(r){if(!r||typeof r!=="string")return"";r=r.trim();try{var p=new URL(r,location.href);var keys=["file","pdf","src","url"];for(var k=0;k<keys.length;k++){var val=p.searchParams.get(keys[k]);if(val&&isAllowed(val))return val}if(p.hash){var hi=p.hash.indexOf("?");var hs=hi!==-1?p.hash.slice(hi):p.hash.slice(1);var hp=new URLSearchParams(hs);for(var j=0;j<keys.length;j++){var hval=hp.get(keys[j]);if(hval&&isAllowed(hval))return hval}}if(isAllowed(p.href)&&(p.pathname.indexOf(".pdf")!==-1||p.pathname.indexOf("viewer")!==-1))return p.href}catch(e){}return""}var url=resolve(location.href);if(!url){var ifrs=document.getElementsByTagName("iframe");for(var i=0;i<ifrs.length;i++){url=resolve(ifrs[i].src||ifrs[i].getAttribute("src")||ifrs[i].getAttribute("data")||"");if(url)break}}if(!url){var ngx=document.getElementsByTagName("ngx-extended-pdf-viewer");if(ngx.length>0)url=resolve(ngx[0].getAttribute("src")||ngx[0].getAttribute("data")||ngx[0].getAttribute("file")||"")}if(!url){var embs=document.getElementsByTagName("embed");for(var j=0;j<embs.length;j++){url=resolve(embs[j].src||"");if(url)break}}if(!url){var objs=document.getElementsByTagName("object");for(var k=0;k<objs.length;k++){url=resolve(objs[k].data||objs[k].getAttribute("data")||"");if(url)break}}if(!url){var anc=document.getElementsByTagName("a");for(var l=0;l<anc.length;l++){var href=anc[l].href||anc[l].getAttribute("href")||"";if(href&&(href.indexOf(".pdf")!==-1||href.indexOf("file=")!==-1)){url=resolve(href);if(url)break}}}if(!url)try{var res=performance.getEntriesByType("resource");for(var m=res.length-1;m>=0;m--){var n=res[m].name;if(n&&(n.indexOf("digitaloceanspaces.com")!==-1||n.indexOf(".pdf")!==-1)){url=resolve(n);if(url)break}}}catch(e){}if(!url){alert("⚠️ No PDF detected. Please open the lecture document first.");return}fetch(url).then(function(r){if(!r.ok)throw new Error();return r.blob()}).then(function(b){var bu=URL.createObjectURL(b);var a=document.createElement("a");a.href=bu;var fn="Parul_Lecture.pdf";try{var p=new URL(url);var parts=p.pathname.split("/");var last=parts[parts.length-1];if(last.indexOf(".pdf")!==-1){last=decodeURIComponent(last);if(last.length>37&&last.charAt(8)==="-"&&last.charAt(13)==="-"&&last.charAt(18)==="-"&&last.charAt(23)==="-"&&last.charAt(36)==="-"){last=last.slice(37)}if(last)fn=last}}catch(e){}a.download=fn;(document.body||document.documentElement).appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(bu);try{a.remove()}catch(e){}},1000)}).catch(function(){var a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener noreferrer";(document.body||document.documentElement).appendChild(a);a.click();setTimeout(function(){try{a.remove()}catch(e){}},300)})})();</div>
         </div>
@@ -863,7 +863,7 @@
           </div>
           <div class="upi-action-row">
             <code class="upi-code">ayushmeel@ptyes</code>
-            <button class="upi-copy-button" onclick="copyUpiId(this)">
+            <button type="button" class="upi-copy-button" onclick="copyUpiId(this)">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
               <span>Copy UPI ID</span>
             </button>
@@ -918,24 +918,31 @@
 
   <script>
     function copyScript() {
-      var code = document.getElementById("codePreview").innerText;
+      var el = document.getElementById("codePreview");
+      var code = el.innerText || el.textContent;
       var btn = document.getElementById("copyBtn");
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function(label, bg) {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = label;
+        btn.style.background = bg || "";
+        btn._copyTimer = setTimeout(function() {
+          btn.innerHTML = orig;
+          btn.style.background = "";
+        }, 2500);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(code).then(function() {
-          btn.innerHTML = "✅ Copied to Clipboard!";
-          btn.style.background = "#059669";
-          setTimeout(function() {
-            btn.innerHTML = "📋 Copy Script";
-            btn.style.background = "";
-          }, 2500);
+          showCopied("✅ Copied to Clipboard!", "#059669");
         }).catch(function() {
-          fallbackCopy(code, btn);
+          fallbackCopy(code, showCopied);
         });
       } else {
-        fallbackCopy(code, btn);
+        fallbackCopy(code, showCopied);
       }
     }
-    function fallbackCopy(code, btn) {
+    function fallbackCopy(code, showCopied) {
       var ta = document.createElement("textarea");
       ta.value = code;
       ta.style.position = "fixed";
@@ -944,22 +951,22 @@
       ta.select();
       document.execCommand("copy");
       document.body.removeChild(ta);
-      btn.innerHTML = "✅ Copied!";
-      setTimeout(function() {
-        btn.innerHTML = "📋 Copy Script";
-      }, 2500);
+      showCopied("✅ Copied!", "");
     }
   </script>
 
   <script>
     function copyUpiId(btn) {
       var id = "ayushmeel@ptyes";
+      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      var orig = btn.dataset.origHtml;
+      var showCopied = function() {
+        clearTimeout(btn._copyTimer);
+        btn.innerHTML = '<span>Copied! ✨</span>';
+        btn._copyTimer = setTimeout(function() { btn.innerHTML = orig; }, 2000);
+      };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(id).then(function() {
-          var orig = btn.innerHTML;
-          btn.innerHTML = '<span>Copied! ✨</span>';
-          setTimeout(function() { btn.innerHTML = orig; }, 2000);
-        }).catch(function() {
+        navigator.clipboard.writeText(id).then(showCopied).catch(function() {
           prompt("Copy UPI ID:", id);
         });
       } else {

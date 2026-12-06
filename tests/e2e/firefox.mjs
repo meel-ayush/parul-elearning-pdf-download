@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { firefox } from "playwright";
 import {
   SAMPLE_PDF,
+  SAMPLE_PPTX,
   collectDiskFiles,
   startLocalConnectProxy,
   startMockHttpsServer,
@@ -225,9 +226,71 @@ async function main() {
     await openTabViaPanel(context, page, "Signature=obj1");
 
     await page.bringToFront();
+    const pagesBeforeObjDownload = context.pages().length;
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const objSavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Object Guide") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c4/object download did not write Object Guide PDF to disk", 8000);
+    assert.equal(context.pages().length, pagesBeforeObjDownload, "Firefox c4/object Download must not open an extra tab");
+    assert.ok(fs.readFileSync(objSavedPdf).equals(SAMPLE_PDF), "Firefox c4/object downloaded PDF bytes mismatch");
+
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c5/anchor", { waitUntil: "load" });
     await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
     await openTabViaPanel(context, page, "Signature=anc1");
+
+    await page.bringToFront();
+    const pagesBeforeAnchorDownload = context.pages().length;
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const anchorSavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Anchor Notes") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c5/anchor download did not write Anchor Notes PDF to disk", 8000);
+    assert.equal(context.pages().length, pagesBeforeAnchorDownload, "Firefox c5/anchor Download must not open an extra tab");
+    assert.ok(fs.readFileSync(anchorSavedPdf).equals(SAMPLE_PDF), "Firefox c5/anchor downloaded PDF bytes mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c6/operating", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const opSavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Operating Systems") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c6/operating download did not write Operating Systems PDF to disk", 8000);
+    assert.ok(fs.readFileSync(opSavedPdf).equals(SAMPLE_PDF), "Firefox c6/operating downloaded PDF bytes mismatch");
+
+    await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c7/react-spa", { waitUntil: "load" });
+    await page.locator("#parul-pdf-helper-root").waitFor({ state: "attached", timeout: 5000 });
+    await page.evaluate(() => window.__spaReady);
+    await new Promise(r => setTimeout(r, 300));
+    await page.keyboard.press("Escape");
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const c7SavedPdf = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pdf") && f.includes("Band Structures") && fs.statSync(f).size === SAMPLE_PDF.length) || null;
+    }, "Firefox c7/react-spa download did not write Band Structures PDF to disk", 8000);
+    assert.ok(fs.readFileSync(c7SavedPdf).equals(SAMPLE_PDF), "Firefox c7/react-spa PDF bytes mismatch");
+
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => window.switchToPpt());
+    await new Promise(r => setTimeout(r, 300));
+    await page.mouse.click(1280 - 42, 720 - 42);
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Enter");
+    const c7SavedPptx = await waitUntil(() => {
+      const files = collectDiskFiles(downloadsDir);
+      return files.find(f => f.endsWith(".pptx") && f.includes("Unit 2 Slides") && fs.statSync(f).size === SAMPLE_PPTX.length) || null;
+    }, "Firefox c7/react-spa download did not write Unit 2 Slides PPTX to disk", 8000);
+    assert.ok(fs.readFileSync(c7SavedPptx).equals(SAMPLE_PPTX), "Firefox c7/react-spa PPTX bytes mismatch");
 
     assert.equal(pageErrors.length, 0, `Unexpected Firefox page errors: ${pageErrors.join("; ")}`);
     console.log("Firefox extension E2E tests passed.");
