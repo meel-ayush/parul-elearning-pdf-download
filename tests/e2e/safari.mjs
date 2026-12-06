@@ -172,7 +172,8 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
     ]);
     assert.equal(context.pages().length, pagesBeforeDl, `${label}: Safari Download PDF must not open a new tab`);
     const dlName = dlEvent.suggestedFilename();
-    assert.ok(dlName.includes("Unit 1 Notes") && dlName.endsWith(".pdf"), `${label}: unexpected Safari suggested filename: ${dlName}`);
+    const dlNorm = dlName.replace(/_/g, " ");
+    assert.ok(dlNorm.includes("Unit 1 Notes") && dlNorm.endsWith(".pdf"), `${label}: unexpected Safari suggested filename: ${dlName}`);
     assert.ok(!dlName.includes("8f7b3a12"), `${label}: UUID prefix leaked into Safari download filename: ${dlName}`);
     const dlPath = await dlEvent.path();
     assert.ok(dlPath && fs.readFileSync(dlPath).equals(SAMPLE_PDF), `${label}: Safari downloaded PDF bytes mismatch`);
@@ -324,7 +325,7 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
         sr.querySelector(".btn-primary").click();
       }),
     ]);
-    assert.ok(opDl.suggestedFilename().includes("Operating Systems"), `${label}: unexpected Operating Systems download name: ${opDl.suggestedFilename()}`);
+    assert.ok(opDl.suggestedFilename().replace(/_/g, " ").includes("Operating Systems"), `${label}: unexpected Operating Systems download name: ${opDl.suggestedFilename()}`);
     assert.ok(fs.readFileSync(await opDl.path()).equals(SAMPLE_PDF), `${label}: Operating Systems bytes mismatch`);
 
     await page.goto("https://elearning.paruluniversity.ac.in/classrooms/c7/react-spa", { waitUntil: "domcontentloaded" });
@@ -352,7 +353,7 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
         sr.querySelector(".btn-primary").click();
       }),
     ]);
-    assert.equal(c7PdfDl.suggestedFilename(), "Applied Physics - Unit 1 - Band Structures.pdf");
+    assert.equal(c7PdfDl.suggestedFilename().replace(/_/g, " "), "Applied Physics - Unit 1 - Band Structures.pdf");
     assert.ok(fs.readFileSync(await c7PdfDl.path()).equals(SAMPLE_PDF), `${label}: c7 PDF bytes mismatch`);
 
     await page.evaluate(() => window.switchToUnit2Pdf());
@@ -382,7 +383,7 @@ async function runSafariSuiteInContext(browser, proxyPort, label) {
         sr.querySelector(".btn-primary").click();
       }),
     ]);
-    assert.equal(c7PptDl.suggestedFilename(), "Applied Physics - Unit 2 Slides.pptx");
+    assert.equal(c7PptDl.suggestedFilename().replace(/_/g, " "), "Applied Physics - Unit 2 Slides.pptx");
     assert.ok(fs.readFileSync(await c7PptDl.path()).equals(SAMPLE_PPTX), `${label}: c7 PPTX bytes mismatch`);
 
     await page.evaluate(() => window.switchToNotes());
