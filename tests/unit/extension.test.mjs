@@ -1173,9 +1173,11 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
       ctxRace.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Doc1.pdf");
       ctxRace.__uiTest.downloadCurrentPdf();
       assert.equal(ctxRace.__uiTest.getState().isDownloading, true);
-      ctxRace.__uiTest.setPanelVisibility(true);
       ctxRace.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Doc2.pdf");
+      assert.equal(ctxRace.__uiTest.getState().isDownloading, false, `${target}: switching document directly must unlock download button`);
+      assert.equal(ctxRace.__uiTest.getUi().statusEl.textContent, "");
       ctxRace.__uiTest.downloadCurrentPdf();
+      assert.equal(swCbs.length, 2);
       swCbs[0]({ ok: true, filename: "Doc1.pdf" });
       assert.equal(ctxRace.__uiTest.getState().isDownloading, true, `${target}: stale callback #1 must not clear active download #2`);
       assert.equal(ctxRace.__uiTest.getUi().statusEl.textContent, "Starting download...");

@@ -737,7 +737,9 @@
       return false;
     }
 
-    if (activePdf && activePdf.url !== directUrl && !isDownloading) {
+    if (activePdf && activePdf.url !== directUrl) {
+      activeDownloadSeq++;
+      resetDownloadState();
       setStatus("");
     }
 

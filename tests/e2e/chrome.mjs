@@ -145,6 +145,7 @@ async function main() {
     assert.ok(dlItem.filename.includes("Parul eLearning PDFs"), `Expected Parul eLearning PDFs subfolder in: ${dlItem.filename}`);
     assert.ok(path.basename(dlItem.filename).includes("Unit 1 Notes"), `Expected cleaned disk basename, got: ${dlItem.filename}`);
     assert.ok(!path.basename(dlItem.filename).includes("8f7b3a12"), `UUID prefix leaked into disk filename: ${dlItem.filename}`);
+    assert.ok(fs.readFileSync(dlItem.filename).equals(SAMPLE_PDF), "Downloaded PDF contents mismatch");
     const manifestIncognito = await sw.evaluate(() => chrome.runtime.getManifest().incognito);
     assert.equal(manifestIncognito, "split", "Chrome manifest must isolate Incognito with split mode");
 
