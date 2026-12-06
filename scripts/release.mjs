@@ -146,6 +146,91 @@ export function hasMeaningfulReleaseChanges({ rootDir = process.cwd(), diffBase 
   return subjects.some(subject => !subject.startsWith("Sync manifest versions"));
 }
 
+const BOOKMARKLET_ID_RE = /\bid="(codePreview|safariCode|chromeCode)"[^>]*>(javascript:[\s\S]*?)(?:<\/div>|$)/;
+
+function extractChangedBookmarklets(patch) {
+  const before = new Map();
+  const after = new Map();
+  for (const rawLine of String(patch || "").split(/\r?\n/)) {
+    if (!rawLine || rawLine.startsWith("---") || rawLine.startsWith("+++") || rawLine.startsWith("@@")) {
+      continue;
+    }
+    const sign = rawLine[0];
+    if (sign !== "-" && sign !== "+") continue;
+    const match = rawLine.slice(1).match(BOOKMARKLET_ID_RE);
+    if (!match) continue;
+    const map = sign === "-" ? before : after;
+    const existing = map.get(match[1]) || [];
+    existing.push(match[2].trim());
+    map.set(match[1], existing);
+  }
+  const ids = new Set([...before.keys(), ...after.keys()]);
+  for (const id of ids) {
+    const prevList = before.get(id) || [];
+    const nextList = after.get(id) || [];
+    if (prevList.length !== nextList.length || nextList.some((v, i) => v !== prevList[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isReleasePrFilesRelevant(files) {
+  if (!Array.isArray(files) || files.length === 0) return false;
+  for (const f of files) {
+    const names = [f?.filename, f?.previous_filename]
+      .filter(Boolean)
+      .map(p => String(p).replace(/\\/g, "/"));
+    if (names.some(n => n.startsWith("extensions/"))) {
+      return true;
+    }
+    if (
+      f?.status !== "added" &&
+      names.some(n => n === "docs/android.html" || n === "docs/ios.html") &&
+      extractChangedBookmarklets(f.patch)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function filterReleaseChangelog({ changelog = "", repo = "", ghToken = "", execFn = execFileSync } = {}) {
+  if (!changelog || !repo || !ghToken) return changelog;
+  const relevanceCache = new Map();
+  const lines = String(changelog).split(/\r?\n/);
+  const kept = [];
+
+  for (const line of lines) {
+    const prMatch = line.match(/^\s*[*-]\s+.*\bin\s+https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)\s*$/i);
+    if (!prMatch) {
+      kept.push(line);
+      continue;
+    }
+    const prNum = prMatch[1];
+    if (!relevanceCache.has(prNum)) {
+      let relevant = true;
+      try {
+        const raw = execFn(
+          "gh",
+          ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${prNum}/files?per_page=100`],
+          { encoding: "utf8", env: { ...process.env, GH_TOKEN: ghToken }, stdio: ["ignore", "pipe", "pipe"] }
+        );
+        const pages = JSON.parse(raw || "[]");
+        const files = Array.isArray(pages) ? pages.flat() : [];
+        relevant = isReleasePrFilesRelevant(files);
+      } catch {
+        relevant = true;
+      }
+      relevanceCache.set(prNum, relevant);
+    }
+    if (relevanceCache.get(prNum)) {
+      kept.push(line);
+    }
+  }
+  return kept.join("\n");
+}
+
 export function buildReleaseNotes({
   mode = "stable",
   version,
@@ -179,8 +264,6 @@ export function buildReleaseNotes({
 
   const rawLines = String(changelog || "").trim().split(/\r?\n/);
   const bulletLines = [];
-  const contributorHandles = [];
-  const seenHandles = new Set();
   let fullChangelogLine = "";
   let inNewContributors = false;
 
@@ -213,22 +296,21 @@ export function buildReleaseNotes({
     if (/^[*-]\s+Sync manifest versions\b/i.test(trimmed)) {
       continue;
     }
-    bulletLines.push(trimmed);
-    const authorMatch = trimmed.match(/\bby\s+@([a-z0-9-]+(?:\[bot\])?)(?=\s+in\s+https?:\/\/|\s*$)/i);
-    if (authorMatch && authorMatch[1] && !authorMatch[1].toLowerCase().endsWith("[bot]")) {
-      const handle = `@${authorMatch[1]}`;
-      if (!seenHandles.has(handle.toLowerCase())) {
-        seenHandles.add(handle.toLowerCase());
-        contributorHandles.push(handle);
-      }
+    if (/^[*-]\s+.*\bby\s+@[a-z0-9-]+\[bot\](?=\s+in\s+https?:\/\/|\s*$)/i.test(trimmed)) {
+      continue;
     }
+    bulletLines.push(trimmed);
   }
 
   lines.push(`## Changes${baseRef ? ` since ${baseRef}` : ""}`);
   if (bulletLines.length > 0) {
     lines.push(...bulletLines);
+  } else if (mode === "nightly") {
+    lines.push(`Preview build from ${shortSha || "main"}.`);
+  } else if (!baseRef) {
+    lines.push(`Initial release \`${tag}\` for Chrome, Edge, Brave, Opera, Firefox, Safari, Android, and iOS.`);
   } else {
-    lines.push(mode === "nightly" ? `Preview build from ${shortSha || "main"}.` : `Release ${tag}.`);
+    lines.push(`Release \`${tag}\`.`);
   }
 
   if (!fullChangelogLine && baseRef) {
@@ -237,14 +319,6 @@ export function buildReleaseNotes({
   if (fullChangelogLine) {
     lines.push("");
     lines.push(fullChangelogLine);
-  }
-
-  if (contributorHandles.length > 0) {
-    lines.push("");
-    lines.push("## Contributors");
-    for (const handle of contributorHandles) {
-      lines.push(`- ${handle}`);
-    }
   }
 
   const cleanSums = String(checksums || "").trim();
@@ -286,6 +360,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
     process.stdout.write(hasMeaningfulReleaseChanges({ diffBase, headRef }) ? "true" : "false");
   } else if (mode === "format-notes") {
     const payload = JSON.parse(fs.readFileSync(0, "utf8") || "{}");
+    const repo = payload.repo || process.env.GITHUB_REPOSITORY || "";
+    const ghToken = process.env.GH_TOKEN || "";
+    if (payload.mode === "stable" && payload.changelog && repo && ghToken) {
+      payload.changelog = filterReleaseChangelog({ changelog: payload.changelog, repo, ghToken });
+    }
     process.stdout.write(buildReleaseNotes(payload));
   }
 }
