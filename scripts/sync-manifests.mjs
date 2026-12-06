@@ -376,6 +376,57 @@ export async function attemptManifestSync({
   };
 }
 
+export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken = "", ghToken = "", execFn = execFileSync } = {}) {
+  const isHumanAuthor = (name, email) =>
+    Boolean(name && email) && !/\[bot\]/i.test(`${name} ${email}`) && !/^noreply@github\.com$/i.test(email);
+
+  for (const logArgs of [
+    ["log", "-n", "20", "--format=%an|%ae", "--first-parent", "--", "VERSION"],
+    ["log", "-n", "20", "--format=%an|%ae", "--first-parent"],
+  ]) {
+    try {
+      const out = execFn("git", logArgs, { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+      for (const line of out.split(/\r?\n/)) {
+        const sep = line.indexOf("|");
+        if (sep === -1) continue;
+        const name = line.slice(0, sep).trim();
+        const email = line.slice(sep + 1).trim();
+        if (isHumanAuthor(name, email)) {
+          return { name, email };
+        }
+      }
+    } catch {
+    }
+  }
+
+  const owner = repo ? String(repo).split("/")[0].trim() : "";
+  const token = syncToken || ghToken;
+  const endpoint = syncToken ? "user" : owner ? `users/${owner}` : "";
+  if (token && endpoint) {
+    try {
+      const raw = execFn("gh", ["api", endpoint], {
+        encoding: "utf8",
+        env: { ...process.env, GH_TOKEN: token },
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+      const user = JSON.parse(raw || "{}");
+      if (user.login) {
+        const name = String(user.name || user.login).trim();
+        const email = user.email
+          ? String(user.email).trim()
+          : user.id
+            ? `${user.id}+${user.login}@users.noreply.github.com`
+            : `${user.login}@users.noreply.github.com`;
+        return { name, email };
+      }
+    } catch {
+    }
+  }
+
+  const fallbackName = owner || "maintainer";
+  return { name: fallbackName, email: `${fallbackName}@users.noreply.github.com` };
+}
+
 function toggleRetryWorkflow(repo, ghToken, enable) {
   if (!repo || !ghToken) return;
   try {
@@ -422,8 +473,9 @@ async function runCli() {
     }
   }
 
-  execFileSync("git", ["config", "user.name", "github-actions[bot]"], { cwd: ROOT, stdio: "pipe" });
-  execFileSync("git", ["config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], { cwd: ROOT, stdio: "pipe" });
+  const commitAuthor = resolveSyncCommitAuthor({ rootDir: ROOT, repo, syncToken, ghToken });
+  execFileSync("git", ["config", "user.name", commitAuthor.name], { cwd: ROOT, stdio: "pipe" });
+  execFileSync("git", ["config", "user.email", commitAuthor.email], { cwd: ROOT, stdio: "pipe" });
 
   const result = await attemptManifestSync({
     rootDir: ROOT,
