@@ -195,13 +195,28 @@ export function isReleasePrFilesRelevant(files) {
   return false;
 }
 
+const isSyncChangelogLine = line => /^[*-]\s+Sync manifest versions\b/i.test(line);
+const isBotChangelogLine = line => /^[*-]\s+.*\bby\s+@[a-z0-9-]+\[bot\](?=\s+in\s+https?:\/\/|\s*$)/i.test(line);
+
 export function filterReleaseChangelog({ changelog = "", repo = "", ghToken = "", execFn = execFileSync } = {}) {
   if (!changelog || !repo || !ghToken) return changelog;
   const relevanceCache = new Map();
   const lines = String(changelog).split(/\r?\n/);
   const kept = [];
+  let inNewContributors = false;
 
   for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^##\s+New Contributors\b/i.test(trimmed)) {
+      inNewContributors = true;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed) || /^\*\*Full Changelog\*\*\s*:/i.test(trimmed)) {
+      inNewContributors = false;
+    }
+    if (inNewContributors || isSyncChangelogLine(trimmed) || isBotChangelogLine(trimmed)) {
+      continue;
+    }
     const prMatch = line.match(/^\s*[*-]\s+.*\bin\s+https?:\/\/[^/\s]+\/[^/\s]+\/[^/\s]+\/pull\/(\d+)\s*$/i);
     if (!prMatch) {
       kept.push(line);
@@ -293,10 +308,7 @@ export function buildReleaseNotes({
     if (/^<!--[\s\S]*-->$/.test(trimmed)) {
       continue;
     }
-    if (/^[*-]\s+Sync manifest versions\b/i.test(trimmed)) {
-      continue;
-    }
-    if (/^[*-]\s+.*\bby\s+@[a-z0-9-]+\[bot\](?=\s+in\s+https?:\/\/|\s*$)/i.test(trimmed)) {
+    if (isSyncChangelogLine(trimmed) || isBotChangelogLine(trimmed)) {
       continue;
     }
     bulletLines.push(trimmed);

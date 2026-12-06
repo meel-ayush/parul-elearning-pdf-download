@@ -218,8 +218,9 @@ export async function attemptManifestSync({
             if (prStateRaw) {
               const prState = JSON.parse(prStateRaw);
               const badStates = new Set(["DIRTY", "BEHIND"]);
+              const failedConclusions = new Set(["FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]);
               const hasFailingCheck = Array.isArray(prState.statusCheckRollup) &&
-                prState.statusCheckRollup.some(c => c.conclusion === "FAILURE" || c.conclusion === "TIMED_OUT" || c.conclusion === "CANCELLED");
+                prState.statusCheckRollup.some(c => failedConclusions.has(c.conclusion) || c.state === "FAILURE" || c.state === "ERROR");
               if (prState.mergeable === "CONFLICTING" || badStates.has(prState.mergeStateStatus) || hasFailingCheck) {
                 prHealthy = false;
               }
@@ -377,13 +378,16 @@ export async function attemptManifestSync({
 }
 
 export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken = "", ghToken = "", execFn = execFileSync } = {}) {
-  const isHumanAuthor = (name, email) =>
-    Boolean(name && email) && !/\[bot\]/i.test(`${name} ${email}`) && !/^noreply@github\.com$/i.test(email);
+  const isHumanAuthor = (name, email) => {
+    const combined = `${name || ""} ${email || ""}`;
+    return (
+      Boolean(name && email) &&
+      !/\[bot\]|\bgithub-actions\b/i.test(combined) &&
+      !/^(?:noreply|action)@github\.com$/i.test(email)
+    );
+  };
 
-  for (const logArgs of [
-    ["log", "-n", "20", "--format=%an|%ae", "--first-parent", "--", "VERSION"],
-    ["log", "-n", "20", "--format=%an|%ae", "--first-parent"],
-  ]) {
+  const findGitAuthor = logArgs => {
     try {
       const out = execFn("git", logArgs, { cwd: rootDir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
       for (const line of out.split(/\r?\n/)) {
@@ -397,12 +401,19 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
       }
     } catch {
     }
+    return null;
+  };
+
+  const versionAuthor = findGitAuthor(["log", "-n", "1", "--format=%an|%ae", "--first-parent", "--", "VERSION"]);
+  if (versionAuthor) {
+    return versionAuthor;
   }
 
   const owner = repo ? String(repo).split("/")[0].trim() : "";
-  const token = syncToken || ghToken;
-  const endpoint = syncToken ? "user" : owner ? `users/${owner}` : "";
-  if (token && endpoint) {
+  const apiLookups = [];
+  if (syncToken) apiLookups.push(["user", syncToken]);
+  if (owner && (ghToken || syncToken)) apiLookups.push([`users/${owner}`, ghToken || syncToken]);
+  for (const [endpoint, token] of apiLookups) {
     try {
       const raw = execFn("gh", ["api", endpoint], {
         encoding: "utf8",
@@ -410,17 +421,24 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
         stdio: ["ignore", "pipe", "pipe"],
       }).trim();
       const user = JSON.parse(raw || "{}");
-      if (user.login) {
+      if (user.login && (!user.type || user.type === "User")) {
         const name = String(user.name || user.login).trim();
         const email = user.email
           ? String(user.email).trim()
           : user.id
             ? `${user.id}+${user.login}@users.noreply.github.com`
             : `${user.login}@users.noreply.github.com`;
-        return { name, email };
+        if (isHumanAuthor(user.login, email) && isHumanAuthor(name, email)) {
+          return { name, email };
+        }
       }
     } catch {
     }
+  }
+
+  const repoAuthor = findGitAuthor(["log", "-n", "5", "--format=%an|%ae", "--first-parent"]);
+  if (repoAuthor) {
+    return repoAuthor;
   }
 
   const fallbackName = owner || "maintainer";
@@ -458,9 +476,11 @@ async function runCli() {
     if (summaryPath) fs.appendFileSync(summaryPath, `${text}\n`, "utf8");
   };
 
-  if (mode === "retry" && !isManifestSyncNeeded(ROOT)) {
+  if (!isManifestSyncNeeded(ROOT)) {
     toggleRetryWorkflow(repo, ghToken, false);
-    writeSummary(`All manifests already match v${version}; disabled hourly retry workflow.`);
+    const note = `All manifests already match v${version}${mode === "retry" ? "; disabled hourly retry workflow" : ""}.`;
+    console.log(note);
+    writeSummary(mode === "retry" ? note : `> **Manifest Sync:** ${note}`);
     return;
   }
 

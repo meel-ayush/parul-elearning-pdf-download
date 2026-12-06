@@ -244,6 +244,7 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
     true
   );
 
+  const seenPrApiCalls = [];
   const filteredLog = filterReleaseChangelog({
     changelog: [
       "## What's Changed",
@@ -251,12 +252,18 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       "* Fix downloads and portal tracking by @meel-ayush in https://github.com/o/r/pull/8",
       "* Bump version to 1.1.0 by @meel-ayush in https://github.com/o/r/pull/9",
       "* Update mobile bookmarklet by @meel-ayush in https://github.com/o/r/pull/10",
+      "* Sync manifest versions to v1.1.0 by @meel-ayush in https://github.com/o/r/pull/11",
+      "* Bump deps by @dependabot[bot] in https://github.com/o/r/pull/99",
+      "## New Contributors",
+      "* @shuvam-joshi made their first contribution in https://github.com/o/r/pull/50",
       "**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
     ].join("\n"),
     repo: "o/r",
     ghToken: "tok",
     execFn: (_cmd, args) => {
       const apiPath = args[args.length - 1];
+      const numMatch = apiPath.match(/\/pulls\/(\d+)\//);
+      if (numMatch) seenPrApiCalls.push(numMatch[1]);
       if (apiPath.includes("/pulls/1/")) return JSON.stringify([[{ filename: "docs/android.html", status: "added" }, { filename: "README.md", status: "added" }]]);
       if (apiPath.includes("/pulls/8/")) return JSON.stringify([[{ filename: "extensions/chrome/content.js", status: "modified" }, { filename: "docs/desktop.html", status: "modified" }]]);
       if (apiPath.includes("/pulls/9/")) return JSON.stringify([[{ filename: "VERSION", status: "modified" }]]);
@@ -264,9 +271,11 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
       throw new Error("boom");
     },
   });
+  assert.deepEqual(seenPrApiCalls, ["1", "8", "9", "10"]);
   assert.match(filteredLog, /Fix downloads and portal tracking/);
   assert.match(filteredLog, /Update mobile bookmarklet/);
-  assert.doesNotMatch(filteredLog, /Add setup portal|Bump version to 1\.1\.0/);
+  assert.match(filteredLog, /\*\*Full Changelog\*\*/);
+  assert.doesNotMatch(filteredLog, /Add setup portal|Bump version to 1\.1\.0|Sync manifest versions|dependabot|pull\/50/);
 
   const baselineNotes = buildReleaseNotes({
     mode: "stable",
@@ -1344,10 +1353,12 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     const botSkipAuthor = resolveSyncCommitAuthor({
       rootDir: tmpRepo,
       repo: "meel-ayush/parul-elearning-pdf-download",
-      syncToken: "pat",
+      syncToken: "",
+      ghToken: "",
       execFn: (cmd, args) => {
+        if (cmd === "git" && args.includes("VERSION")) return "";
         if (cmd === "git") return "github-actions[bot]|41898282+github-actions[bot]@users.noreply.github.com\nAyush Meel|ayushmeel.dev@gmail.com\n";
-        throw new Error("should not hit API when git history has human author");
+        throw new Error("should not hit API when offline fallback has human author");
       },
     });
     assert.deepEqual(botSkipAuthor, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
@@ -1365,6 +1376,56 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
       },
     });
     assert.deepEqual(apiAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
+
+    const expiredPatRetryAuthor = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "expired_pat",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "";
+        if (cmd === "gh" && args[1] === "user") throw new Error("401 Bad credentials");
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: null });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(expiredPatRetryAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
+
+    const shallowContributorFallsBackToOwnerApi = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git" && args.includes("VERSION")) return "";
+        if (cmd === "git") return "External Contributor|contrib@example.com\n";
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: "ayushmeel.dev@gmail.com", type: "User" });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(shallowContributorFallsBackToOwnerApi, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
+
+    const botApiTokenSkipped = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "bot_pat",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "";
+        if (cmd === "gh" && args[1] === "user") {
+          return JSON.stringify({ id: 99, login: "custom-app[bot]", name: "Custom App", email: null, type: "Bot" });
+        }
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: "ayushmeel.dev@gmail.com", type: "User" });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(botApiTokenSkipped, { name: "Ayush Meel", email: "ayushmeel.dev@gmail.com" });
 
     const offlineFallbackAuthor = resolveSyncCommitAuthor({
       rootDir: tmpRepo,
