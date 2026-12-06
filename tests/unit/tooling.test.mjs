@@ -1366,6 +1366,22 @@ test("manifest sync script handles drift detection, retries, PR lookup, and dedu
     });
     assert.deepEqual(apiAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
 
+    const expiredPatRetryAuthor = resolveSyncCommitAuthor({
+      rootDir: tmpRepo,
+      repo: "meel-ayush/parul-elearning-pdf-download",
+      syncToken: "expired_pat",
+      ghToken: "valid_gh",
+      execFn: (cmd, args) => {
+        if (cmd === "git") return "";
+        if (cmd === "gh" && args[1] === "user") throw new Error("401 Bad credentials");
+        if (cmd === "gh" && args[1] === "users/meel-ayush") {
+          return JSON.stringify({ id: 278634967, login: "meel-ayush", name: "Ayush Meel", email: null });
+        }
+        throw new Error("unexpected");
+      },
+    });
+    assert.deepEqual(expiredPatRetryAuthor, { name: "Ayush Meel", email: "278634967+meel-ayush@users.noreply.github.com" });
+
     const offlineFallbackAuthor = resolveSyncCommitAuthor({
       rootDir: tmpRepo,
       repo: "meel-ayush/parul-elearning-pdf-download",

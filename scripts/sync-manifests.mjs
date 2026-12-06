@@ -400,9 +400,10 @@ export function resolveSyncCommitAuthor({ rootDir = ROOT, repo = "", syncToken =
   }
 
   const owner = repo ? String(repo).split("/")[0].trim() : "";
-  const token = syncToken || ghToken;
-  const endpoint = syncToken ? "user" : owner ? `users/${owner}` : "";
-  if (token && endpoint) {
+  const apiLookups = [];
+  if (syncToken) apiLookups.push(["user", syncToken]);
+  if (owner && (ghToken || syncToken)) apiLookups.push([`users/${owner}`, ghToken || syncToken]);
+  for (const [endpoint, token] of apiLookups) {
     try {
       const raw = execFn("gh", ["api", endpoint], {
         encoding: "utf8",

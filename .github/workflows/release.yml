@@ -191,8 +191,6 @@ jobs:
           BASE_REF: ${{ needs.plan.outputs.base_ref }}
         run: |
           node scripts/verify-zips.mjs --version="$VERSION"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           BUILD_DATE=$(TZ='Asia/Kolkata' date '+%Y-%m-%d %H:%M IST')
           CHANGELOG=""
