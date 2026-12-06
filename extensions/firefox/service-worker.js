@@ -7,14 +7,19 @@ const NON_DOC_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|ico|cur|bmp|avif|heic|tiff?|
 
 function extractFilenameParamFromUrl(urlObj) {
   if (!urlObj || !urlObj.searchParams) return "";
+  const byKey = new Map();
+  for (const [k, v] of urlObj.searchParams) {
+    const lowerKey = k.toLowerCase();
+    if (!byKey.has(lowerKey) && v) byKey.set(lowerKey, v);
+  }
   for (const key of ["response-content-disposition", "content-disposition", "filename", "filename*"]) {
-    const val = urlObj.searchParams.get(key);
+    const val = byKey.get(key);
     if (!val) continue;
     if (key === "filename" || key === "filename*") {
       const cleaned = val.replace(/^UTF-8''/i, "").trim();
       try { return decodeURIComponent(cleaned); } catch { return cleaned; }
     }
-    const m = val.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+    const m = val.match(/filename\s*\*?\s*=\s*(?:UTF-8'')?["']?([^"';]+)["']?/i);
     if (m && m[1]) {
       try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
     }

@@ -1142,5 +1142,46 @@ test("content script handles Downloads, Safari Blob mode, SPA context updates, a
     assert.equal(linkState.ext, "ppt");
     assert.equal(linkState.filename, "Computer Networks - Guest Lecture.ppt");
     assert.equal(ctxLink.__uiTest.getUi().downloadBtn.textContent, "⬇ Download PPT");
+
+    if (target !== "safari") {
+      const domRace = makeMockDom();
+      const swCbs = [];
+      const ctxRace = vm.createContext({
+        chrome: {
+          runtime: {
+            getManifest: () => ({ manifest_version: 3, background: {} }),
+            lastError: null,
+            sendMessage(_msg, cb) { swCbs.push(cb); },
+          },
+        },
+        location: { origin: "https://elearning.paruluniversity.ac.in", href: "https://elearning.paruluniversity.ac.in/classrooms/1/student", pathname: "/classrooms/1/student" },
+        document: domRace.document,
+        window: { addEventListener: () => {}, removeEventListener: () => {} },
+        performance: { getEntriesByType: () => [] },
+        MutationObserver: class { observe() {} },
+        PerformanceObserver: class { observe() {} },
+        URL: MockBlobUrl,
+        URLSearchParams,
+        Date,
+        fetch: async () => ({ ok: true, headers: { get: () => "application/pdf" }, blob: async () => ({ size: 128 }) }),
+        setTimeout,
+        clearTimeout,
+        setInterval: () => 0,
+        console,
+      });
+      vm.runInContext(hooked, ctxRace);
+      ctxRace.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Doc1.pdf");
+      ctxRace.__uiTest.downloadCurrentPdf();
+      assert.equal(ctxRace.__uiTest.getState().isDownloading, true);
+      ctxRace.__uiTest.setPanelVisibility(true);
+      ctxRace.__uiTest.updateActivePdf("https://edorer-parul-elearning.sgp1.digitaloceanspaces.com/uploads/Doc2.pdf");
+      ctxRace.__uiTest.downloadCurrentPdf();
+      swCbs[0]({ ok: true, filename: "Doc1.pdf" });
+      assert.equal(ctxRace.__uiTest.getState().isDownloading, true, `${target}: stale callback #1 must not clear active download #2`);
+      assert.equal(ctxRace.__uiTest.getUi().statusEl.textContent, "Starting download...");
+      swCbs[1]({ ok: true, filename: "Doc2.pdf" });
+      assert.equal(ctxRace.__uiTest.getState().isDownloading, false);
+      assert.match(ctxRace.__uiTest.getUi().statusEl.textContent, /Doc2\.pdf/);
+    }
   }
 });

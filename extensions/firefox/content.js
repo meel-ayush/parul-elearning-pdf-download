@@ -19,6 +19,7 @@
   let debounceTimer = null;
   let latestObservedPdfUrl = null;
   let isDownloading = false;
+  let activeDownloadSeq = 0;
   let resourceBufferCap = 2000;
   let resourceCapApplied = false;
   let lastIngestedPerfCount = 0;
@@ -280,14 +281,19 @@
 
   function extractFilenameParamFromUrl(urlObj) {
     if (!urlObj || !urlObj.searchParams) return "";
+    const byKey = new Map();
+    for (const [k, v] of urlObj.searchParams) {
+      const lowerKey = k.toLowerCase();
+      if (!byKey.has(lowerKey) && v) byKey.set(lowerKey, v);
+    }
     for (const key of ["response-content-disposition", "content-disposition", "filename", "filename*"]) {
-      const val = urlObj.searchParams.get(key);
+      const val = byKey.get(key);
       if (!val) continue;
       if (key === "filename" || key === "filename*") {
         const cleaned = val.replace(/^UTF-8''/i, "").trim();
         try { return decodeURIComponent(cleaned); } catch { return cleaned; }
       }
-      const m = val.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+      const m = val.match(/filename\s*\*?\s*=\s*(?:UTF-8'')?["']?([^"';]+)["']?/i);
       if (m && m[1]) {
         try { return decodeURIComponent(m[1].trim()); } catch { return m[1].trim(); }
       }
@@ -505,7 +511,8 @@
     }
   }
 
-  function resetDownloadState() {
+  function resetDownloadState(seq) {
+    if (seq !== undefined && seq !== activeDownloadSeq) return;
     isDownloading = false;
     if (downloadBtn) {
       downloadBtn.disabled = false;
@@ -679,6 +686,7 @@
 
   function clearActiveDocument() {
     if (activePdf !== null) {
+      activeDownloadSeq++;
       activePdf = null;
       latestObservedPdfUrl = null;
       resetDownloadState();
@@ -889,6 +897,7 @@
 
   function openCurrentPdf() {
     if (!activePdf) return;
+    activeDownloadSeq++;
     resetDownloadState();
     window.open(activePdf.url, "_blank", "noopener,noreferrer");
     setStatus("↗ Opened document in new tab.");
@@ -899,7 +908,8 @@
     }, 4000);
   }
 
-  function finishDownloadStatus(targetUrl, message) {
+  function finishDownloadStatus(targetUrl, message, seq) {
+    if (seq !== undefined && seq !== activeDownloadSeq) return;
     if (!activePdf || activePdf.url === targetUrl) {
       setStatus(message);
     } else if (statusEl && statusEl.textContent === "Starting download...") {
@@ -907,9 +917,15 @@
     }
   }
 
-  async function completeBlobFallback(targetUrl, targetFilename, priorError = "") {
+  async function completeBlobFallback(targetUrl, targetFilename, priorError = "", downloadSeq) {
     const blobRes = await triggerBlobDownload(targetUrl, targetFilename);
-    resetDownloadState();
+    resetDownloadState(downloadSeq);
+    if (downloadSeq !== undefined && downloadSeq !== activeDownloadSeq) {
+      if (blobRes.manualBlobUrl) {
+        try { URL.revokeObjectURL(blobRes.manualBlobUrl); } catch {}
+      }
+      return;
+    }
     if (blobRes.ok) {
       if (blobRes.manualBlobUrl) {
         if (!activePdf || activePdf.url === targetUrl) {
@@ -929,15 +945,16 @@
         }
         return;
       }
-      finishDownloadStatus(targetUrl, `✓ Downloaded: ${blobRes.filename || targetFilename}`);
+      finishDownloadStatus(targetUrl, `✓ Downloaded: ${blobRes.filename || targetFilename}`, downloadSeq);
       return;
     }
     const reason = priorError || blobRes.error || "Download failed.";
-    finishDownloadStatus(targetUrl, `${reason} Try 'Open in Tab'.`);
+    finishDownloadStatus(targetUrl, `${reason} Try 'Open in Tab'.`, downloadSeq);
   }
 
   function downloadCurrentPdf() {
     if (!activePdf || isDownloading) return;
+    const downloadSeq = ++activeDownloadSeq;
     isDownloading = true;
     if (downloadBtn) {
       downloadBtn.disabled = true;
@@ -958,7 +975,7 @@
       (!manifest || Boolean(manifest.background));
 
     if (!hasBackgroundBridge) {
-      completeBlobFallback(targetUrl, targetFilename);
+      completeBlobFallback(targetUrl, targetFilename, "", downloadSeq);
       return;
     }
 
@@ -966,7 +983,8 @@
     const watchdogTimer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      completeBlobFallback(targetUrl, targetFilename, "Background download timed out.");
+      if (downloadSeq !== activeDownloadSeq) return;
+      completeBlobFallback(targetUrl, targetFilename, "Background download timed out.", downloadSeq);
     }, 12000);
 
     try {
@@ -980,23 +998,25 @@
           if (settled) return;
           settled = true;
           clearTimeout(watchdogTimer);
+          if (downloadSeq !== activeDownloadSeq) return;
 
           const error = chrome.runtime.lastError;
           if (error || !response || !response.ok) {
             const msg = (response && response.error) || (error && error.message) || "";
-            completeBlobFallback(targetUrl, targetFilename, msg);
+            completeBlobFallback(targetUrl, targetFilename, msg, downloadSeq);
             return;
           }
 
-          resetDownloadState();
-          finishDownloadStatus(targetUrl, `✓ Saved: Parul eLearning PDFs/${response.filename || targetFilename}`);
+          resetDownloadState(downloadSeq);
+          finishDownloadStatus(targetUrl, `✓ Saved: Parul eLearning PDFs/${response.filename || targetFilename}`, downloadSeq);
         }
       );
     } catch (sendErr) {
       if (settled) return;
       settled = true;
       clearTimeout(watchdogTimer);
-      completeBlobFallback(targetUrl, targetFilename, sendErr && sendErr.message ? sendErr.message : "");
+      if (downloadSeq !== activeDownloadSeq) return;
+      completeBlobFallback(targetUrl, targetFilename, sendErr && sendErr.message ? sendErr.message : "", downloadSeq);
     }
   }
 
