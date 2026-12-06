@@ -245,6 +245,7 @@ jobs:
     permissions:
       actions: write
       contents: write
+      pull-requests: read
     environment:
       name: production
       url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.plan.outputs.tag }}

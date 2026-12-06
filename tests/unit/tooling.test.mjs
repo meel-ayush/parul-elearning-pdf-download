@@ -14,7 +14,9 @@ import {
   compareSemVer,
   computeNextPreReleaseVersion,
   computeRetentionCleanup,
+  filterReleaseChangelog,
   hasMeaningfulReleaseChanges,
+  isReleasePrFilesRelevant,
   resolveStableReleaseTarget,
 } from "../../scripts/release.mjs";
 import { assertValidSemVer, stampManifestJson, syncAllVersions } from "../../scripts/version.mjs";
@@ -226,9 +228,55 @@ test("release versioning enforces next-patch pre-release, monotonic stable tags,
   assert.match(stableNotes, /Android & iOS \| \[Setup Portal\]/);
   assert.match(stableNotes, /## Changes since v1\.0\.0/);
   assert.match(stableNotes, /Fix incognito download/);
-  assert.match(stableNotes, /## Contributors[\s\S]*- @meel-ayush[\s\S]*- @shuvam-joshi/);
-  assert.doesNotMatch(stableNotes, /New Contributors|made their first contribution|## What's Changed|Sync manifest versions|<!--/);
-  assert.doesNotMatch(stableNotes, /## Contributors[\s\S]*(?:dependabot|@fake)/);
+  assert.doesNotMatch(stableNotes, /## Contributors|New Contributors|made their first contribution|## What's Changed|Sync manifest versions|dependabot|<!--/);
+
+  assert.equal(isReleasePrFilesRelevant([{ filename: "extensions/chrome/content.js", status: "modified" }]), true);
+  assert.equal(isReleasePrFilesRelevant([{ filename: "docs/desktop.html", status: "modified" }, { filename: ".github/workflows/ci.yml", status: "modified" }]), false);
+  assert.equal(isReleasePrFilesRelevant([{ filename: "VERSION", status: "modified" }]), false);
+  assert.equal(isReleasePrFilesRelevant([{ filename: "docs/android.html", status: "added", patch: '+<div id="codePreview">javascript:alert(1)</div>' }]), false);
+  assert.equal(
+    isReleasePrFilesRelevant([{ filename: "docs/android.html", status: "modified", patch: '-<div id="codePreview" class="a">javascript:old()</div>\n+<div id="codePreview" class="b">javascript:old()</div>' }]),
+    false
+  );
+  assert.equal(
+    isReleasePrFilesRelevant([{ filename: "docs/ios.html", status: "modified", patch: '-<div id="safariCode" class="c">javascript:old()</div>\n+<div id="safariCode" class="c">javascript:new()</div>' }]),
+    true
+  );
+
+  const filteredLog = filterReleaseChangelog({
+    changelog: [
+      "## What's Changed",
+      "* Add setup portal by @shuvam-joshi in https://github.com/o/r/pull/1",
+      "* Fix downloads and portal tracking by @meel-ayush in https://github.com/o/r/pull/8",
+      "* Bump version to 1.1.0 by @meel-ayush in https://github.com/o/r/pull/9",
+      "* Update mobile bookmarklet by @meel-ayush in https://github.com/o/r/pull/10",
+      "**Full Changelog**: https://github.com/o/r/compare/v1.0.0...v1.1.0",
+    ].join("\n"),
+    repo: "o/r",
+    ghToken: "tok",
+    execFn: (_cmd, args) => {
+      const apiPath = args[args.length - 1];
+      if (apiPath.includes("/pulls/1/")) return JSON.stringify([[{ filename: "docs/android.html", status: "added" }, { filename: "README.md", status: "added" }]]);
+      if (apiPath.includes("/pulls/8/")) return JSON.stringify([[{ filename: "extensions/chrome/content.js", status: "modified" }, { filename: "docs/desktop.html", status: "modified" }]]);
+      if (apiPath.includes("/pulls/9/")) return JSON.stringify([[{ filename: "VERSION", status: "modified" }]]);
+      if (apiPath.includes("/pulls/10/")) return JSON.stringify([[{ filename: "docs/android.html", status: "modified", patch: '-<div id="codePreview">javascript:a()</div>\n+<div id="codePreview">javascript:b()</div>' }]]);
+      throw new Error("boom");
+    },
+  });
+  assert.match(filteredLog, /Fix downloads and portal tracking/);
+  assert.match(filteredLog, /Update mobile bookmarklet/);
+  assert.doesNotMatch(filteredLog, /Add setup portal|Bump version to 1\.1\.0/);
+
+  const baselineNotes = buildReleaseNotes({
+    mode: "stable",
+    version: "1.0.0",
+    tag: "v1.0.0",
+    baseRef: "",
+    sha: "31f6fe5",
+    changelog: "",
+    checksums: "deadbeef  parul-elearning-pdf-download-chrome.zip",
+  });
+  assert.match(baselineNotes, /Initial release `v1\.0\.0`/);
 
   const nightlyNotes = execFileSync(process.execPath, [path.join(ROOT, "scripts/release.mjs"), "format-notes"], {
     input: JSON.stringify({
